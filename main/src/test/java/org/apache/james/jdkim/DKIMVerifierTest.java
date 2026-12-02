@@ -398,9 +398,22 @@ public class DKIMVerifierTest {
     }
 
     @Test
-    public void rsaSha1ShouldPassByDefault() throws Exception {
+    public void rsaSha1ShouldBeRefusedByDefault() throws Exception {
         StringBuilder mail = new StringBuilder();
-        DKIMVerifier verifier = signAndVerify(2048, "rsa-sha1", new VerifierOptions.Builder(), mail, new AtomicInteger());
+        AtomicInteger lookups = new AtomicInteger();
+        DKIMVerifier verifier = signAndVerify(2048, "rsa-sha1", new VerifierOptions.Builder(), mail, lookups);
+
+        assertThatThrownBy(() -> verifier.verify(new ByteArrayInputStream(mail.toString().getBytes(StandardCharsets.US_ASCII))))
+                .isInstanceOf(PermFailException.class)
+                .hasMessageContaining("rsa-sha1 is not accepted");
+        assertThat(verifier.getResults()).extracting(Result::getResultType).containsExactly(Result.Type.PERMERROR);
+        assertThat(lookups.get()).isZero();
+    }
+
+    @Test
+    public void rsaSha1ShouldPassWhenAllowed() throws Exception {
+        StringBuilder mail = new StringBuilder();
+        DKIMVerifier verifier = signAndVerify(2048, "rsa-sha1", new VerifierOptions.Builder().withRsaSha1Allowed(true), mail, new AtomicInteger());
 
         assertThat(verifier.verify(new ByteArrayInputStream(mail.toString().getBytes(StandardCharsets.US_ASCII)))).hasSize(1);
     }

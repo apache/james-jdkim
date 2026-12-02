@@ -91,7 +91,7 @@ public class VerifierOptions {
         private int maxSignatures = Integer.getInteger(MAX_SIGNATURE_COUNT_PROPERTY, DEFAULT_MAX_SIGNATURE_COUNT);
         private int minimumRsaKeyBits = Integer.getInteger(MIN_RSA_KEY_BITS_PROPERTY, DEFAULT_MIN_RSA_KEY_BITS);
         private int maximumRsaKeyBits = Integer.getInteger(MAX_RSA_KEY_BITS_PROPERTY, DEFAULT_MAX_RSA_KEY_BITS);
-        private boolean rsaSha1Allowed = !"false".equalsIgnoreCase(System.getProperty(RSA_SHA1_ALLOWED_PROPERTY, "true").trim());
+        private boolean rsaSha1Allowed = !"false".equalsIgnoreCase(System.getProperty(RSA_SHA1_ALLOWED_PROPERTY, "false").trim());
         private UnsignedDuplicateFieldPolicy unsignedDuplicateFieldPolicy = defaultUnsignedDuplicateFieldPolicy();
         private Set<String> singleInstanceFields = DEFAULT_SINGLE_INSTANCE_FIELDS;
         private BodyLengthPolicy bodyLengthPolicy = defaultBodyLengthPolicy();
@@ -167,7 +167,7 @@ public class VerifierOptions {
          * Sets whether a=rsa-sha1 signatures are accepted. RFC 8301 section 3.1: "rsa-sha1 MUST NOT be used
          * for signing or verifying", yet much legitimate mail is still signed with it. When refused, such
          * signatures get a PERMERROR result, without key lookup. Defaults to the
-         * {@value #RSA_SHA1_ALLOWED_PROPERTY} system property, or true.
+         * {@value #RSA_SHA1_ALLOWED_PROPERTY} system property, or false.
          *
          * @param rsaSha1Allowed false to follow RFC 8301
          * @return {@link Builder}
