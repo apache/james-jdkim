@@ -91,7 +91,7 @@ public class VerifierOptions {
         private int maxSignatures = Integer.getInteger(MAX_SIGNATURE_COUNT_PROPERTY, DEFAULT_MAX_SIGNATURE_COUNT);
         private int minimumRsaKeyBits = Integer.getInteger(MIN_RSA_KEY_BITS_PROPERTY, DEFAULT_MIN_RSA_KEY_BITS);
         private int maximumRsaKeyBits = Integer.getInteger(MAX_RSA_KEY_BITS_PROPERTY, DEFAULT_MAX_RSA_KEY_BITS);
-        private boolean rsaSha1Allowed = !"false".equalsIgnoreCase(System.getProperty(RSA_SHA1_ALLOWED_PROPERTY, "false").trim());
+        private boolean rsaSha1Allowed = "true".equalsIgnoreCase(System.getProperty(RSA_SHA1_ALLOWED_PROPERTY, "false").trim());
         private UnsignedDuplicateFieldPolicy unsignedDuplicateFieldPolicy = defaultUnsignedDuplicateFieldPolicy();
         private Set<String> singleInstanceFields = DEFAULT_SINGLE_INSTANCE_FIELDS;
         private BodyLengthPolicy bodyLengthPolicy = defaultBodyLengthPolicy();
