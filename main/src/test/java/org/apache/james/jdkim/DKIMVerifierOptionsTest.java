@@ -254,15 +254,15 @@ public class DKIMVerifierOptionsTest {
     }
 
     @Test
-    public void shouldAllowRsaSha1ByDefault() {
-        assertTrue(new VerifierOptions.Builder().build().isRsaSha1Allowed());
+    public void shouldRefuseRsaSha1ByDefault() {
+        assertFalse(new VerifierOptions.Builder().build().isRsaSha1Allowed());
     }
 
     @Test
     public void shouldReadRsaSha1AllowedFromSystemProperty() {
-        System.setProperty(VerifierOptions.RSA_SHA1_ALLOWED_PROPERTY, "false");
+        System.setProperty(VerifierOptions.RSA_SHA1_ALLOWED_PROPERTY, "true");
         try {
-            assertFalse(new VerifierOptions.Builder().build().isRsaSha1Allowed());
+            assertTrue(new VerifierOptions.Builder().build().isRsaSha1Allowed());
         } finally {
             System.clearProperty(VerifierOptions.RSA_SHA1_ALLOWED_PROPERTY);
         }

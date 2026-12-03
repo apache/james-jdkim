@@ -234,8 +234,9 @@ Whether `a=rsa-sha1` signatures are accepted.
 https://datatracker.ietf.org/doc/html/rfc8301#section-3.1[RFC 8301 section 3.1]
 says rsa-sha1 MUST NOT be used for verifying, yet much legitimate mail still
 uses it. When refused, such signatures get a `PERMERROR` result without key
-lookup. Defaults to the `james.dkim.rsa-sha1.allowed` system property, or `true`
-when it is unset.
+lookup. Defaults to the `james.dkim.rsa-sha1.allowed` system property, or `false`
+when it is unset: set `-Djames.dkim.rsa-sha1.allowed=true` to accept rsa-sha1
+signatures again.
 
 `withUnsignedDuplicateFieldPolicy(UnsignedDuplicateFieldPolicy)`::
 What happens to a signature when the message holds more instances of a
