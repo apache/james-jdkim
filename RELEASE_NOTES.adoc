@@ -1,5 +1,69 @@
 = jDKIM Release notes
 
+== Release 0.6
+
+This release focuses on hardening and on RFC 6376 / RFC 8301 / RFC 8616 conformance. Verification is
+stricter, some results change and new defaults apply: please read the "Behaviour changes" section
+before upgrading.
+
+=== Notable changes since 0.5
+
+ * Java 11 is now the minimum runtime.
+ * Default parsing is done using mime4j 0.8.16. commons-codec is no longer a dependency.
+ * New `VerifierOptions` (built with `VerifierOptions.builder()`) to configure the verifier. Each option
+   also has a system property default:
+ ** `withClockDriftTolerance`: tolerance applied to t= and x= (JDKIM-49).
+ ** `withMaxSignatures` (`james.dkim.max-signature.count`, default 32): signatures beyond it get a PERMERROR without any DNS lookup.
+ ** `withMinimumRsaKeyBits` (`james.dkim.min-rsa-key-bits`, default 1024) and `withMaximumRsaKeyBits`
+    (`james.dkim.max-rsa-key-bits`, default 8192).
+ ** `withRsaSha1Allowed` (`james.dkim.rsa-sha1.allowed`, default false).
+ ** `withUnsignedDuplicateFieldPolicy` (`james.dkim.unsigned-duplicate-field.policy`: ACCEPT, FLAG, REJECT; default REJECT)
+    and `withSingleInstanceFields` (default: `From`; `RFC_5322_SINGLE_INSTANCE_FIELDS` opts into the full RFC 5322 list).
+ ** `withBodyLengthPolicy` (`james.dkim.body-length.policy`: ACCEPT, FLAG, REJECT; default FLAG) for body content past l=.
+ ** `withDnsResolver` / `withPublicKeyRecordRetriever`: the configured resolver is now actually used for key lookups,
+    with a DNS cache of its own.
+ * Tag-value syntax checks can be relaxed with `-Djames.jdkim.strict.validation=false` (default true) to keep accepting
+   slightly malformed real-world records.
+ * Performance improvements in header capture, canonicalization and tag-value parsing.
+
+=== Behaviour changes
+
+ * rsa-sha1 signatures are refused by default (PERMERROR), as required by RFC 8301. Set
+   `james.dkim.rsa-sha1.allowed=true` or call `withRsaSha1Allowed(true)` to accept them again.
+ * Signatures made with RSA keys shorter than 1024 bits, or longer than 8192 bits, get a PERMERROR.
+ * Permanent errors (missing, revoked, malformed or inapplicable key, unsupported a=/c=/q=, t= in the future...) are now
+   reported as `permerror` instead of `fail`. `fail` is kept for actual signature or body hash mismatches, which throw the new
+   `SignatureMismatchException`.
+ * A message carrying an extra, unsigned `From:` field is rejected by default (RFC 6376 section 8.15).
+ * Only `a=rsa-sha256` and `a=rsa-sha1` are accepted; key records restricted to other services (s=) are ignored.
+ * `DKIMVerifier` results are now kept per thread and per call: `getResults()` returns the results of the last call of the
+   calling thread, with one result per DKIM-Signature field, in field order.
+ * Signatures are checked locally (syntax, algorithms, canonicalization) before any DNS lookup.
+ * `DKIMSigner` folds the DKIM-Signature field it returns.
+
+=== Hardening
+
+Malformed or adversarial input handling has been reviewed throughout the library, notably:
+
+ * stricter parsing of DKIM-Signature and key record tags (d=, s=, i=, q=, z=, l=, t=, x=, b=, bh= and the key h=, k=, s=, t=, g=, p=),
+   following the RFC 6376 grammar, with UTF-8 allowed where RFC 8616 permits it;
+ * bounded resource usage: number of signatures, RSA key size and exponent, linear-time parsing of field names, g= and tag lists,
+   no stack overflow on long tag values, one key lookup per distinct q= method;
+ * Authentication-Results text: property values are now emitted as RFC 8601 pvalues (proper quoting and escaping);
+ * header and body canonicalization fixes (lone CR, empty body, relaxed WSP handling, field names written in any case,
+   8-bit characters, fixed locale for case-insensitive comparisons);
+ * DNS lookups query the absolute name and report failing lookups as TEMPERROR.
+
+=== API changes
+
+The API stays source compatible with 0.5; additions only:
+
+ - new `DKIMVerifier(VerifierOptions)` constructor, the existing constructors are kept;
+ - `PublicKeyRecord` gains the default methods `isServiceTypeSupported` and `isGranularityMatching`;
+ - `Headers` gains the static `lowerCaseFieldName`;
+ - new `BodyLengthPolicy` and `UnsignedDuplicateFieldPolicy` enums;
+ - new `SignatureMismatchException` (a `PermFailException`) for signature and body hash mismatches.
+
 == Release 0.5
 
 Api has been refined and documented a bit but is still not considered mature and will change in future releases.
