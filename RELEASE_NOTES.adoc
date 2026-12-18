@@ -1,5 +1,16 @@
 = jDKIM Release notes
 
+== Release 0.6.1
+
+This release fixes an interoperability issue with Gmail introduced in 0.6. Upgrading is recommended to anyone signing
+with 0.6.
+
+=== Notable changes since 0.6
+
+ * `DKIMSigner` now starts the b= value right after `b=` in the DKIM-Signature field it returns (#48). The 0.6 layout, which
+   folded the line right after `b=`, is valid per RFC 6376 section 3.7 but was reported as `dkim=fail` by Gmail. The rest of
+   the field is still folded at 78 columns.
+
 == Release 0.6
 
 This release focuses on hardening and on RFC 6376 / RFC 8301 / RFC 8616 conformance. Verification is
