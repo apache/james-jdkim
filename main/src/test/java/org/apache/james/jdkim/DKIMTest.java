@@ -94,12 +94,12 @@ public class DKIMTest {
 
     @Test
     public void should_verify_generated_signature_single_key() throws Exception {
-        String expectedSignature = "DKIM-Signature: a=rsa-sha256; q=dns/txt; b=\r\n"
-                + " C+1++2C84m11IB3g95xLH9fMGUC/eDf8hzv267Htlr010KmPOa+ljSTVGzWUnsor9JXIDXwl\r\n"
-                + " a7JEMixM5GRDhmZX/bkHki3BBkyjQxOq7g8YNfMIOE0igpM2j6kItCP6fA9jAG7mBfHFOwiu\r\n"
-                + " a2pxXzejH3mxefUK2RfQ93aFG3Mm0BWMTkkEr0km6+M4crjuDj63+od4lmXMu8PEkirSAERH\r\n"
-                + " CzpIfluJpl/TfEhQ9kMljPaAFApt1iLzaIPyOTIUQx+pWRbuVGE52+Z+Sbco1m/1+9gKWyk7\r\n"
-                + " S9flEbozdtNIadQSOfhcl+wMaG/R8Y7166HilWhzz9uF6u7gv/VIMQ==;\r\n"
+        String expectedSignature = "DKIM-Signature: a=rsa-sha256; q=dns/txt; b=C+1++2C84m11IB3g95xLH9fMGUC/eDf8hz\r\n"
+                + " v267Htlr010KmPOa+ljSTVGzWUnsor9JXIDXwla7JEMixM5GRDhmZX/bkHki3BBkyjQxOq7g\r\n"
+                + " 8YNfMIOE0igpM2j6kItCP6fA9jAG7mBfHFOwiua2pxXzejH3mxefUK2RfQ93aFG3Mm0BWMTk\r\n"
+                + " kEr0km6+M4crjuDj63+od4lmXMu8PEkirSAERHCzpIfluJpl/TfEhQ9kMljPaAFApt1iLzaI\r\n"
+                + " PyOTIUQx+pWRbuVGE52+Z+Sbco1m/1+9gKWyk7S9flEbozdtNIadQSOfhcl+wMaG/R8Y7166\r\n"
+                + " HilWhzz9uF6u7gv/VIMQ==;\r\n"
                 + " c=simple; s=selector2; d=messiah.edu; v=1;\r\n"
                 + " bh=6pQY5V6Dw8mCYWq017gfbpv+x2X4GvOhIIZtKw6iU6g=; h=date:from:subject;";
 
@@ -128,28 +128,28 @@ public class DKIMTest {
         // You might want to sign with multiple keys to support several hashmethods on the same selector
         // or several signing algorithm on the same selector ( ECDSA is a proposed alternative to rsa )
         // or when upgrading keys for any reason to add several signatures using different selectors.
-        String expectedSignature = "DKIM-Signature: a=rsa-sha256; q=dns/txt; b=\r\n"
-                + " C+1++2C84m11IB3g95xLH9fMGUC/eDf8hzv267Htlr010KmPOa+ljSTVGzWUnsor9JXIDXwl\r\n"
-                + " a7JEMixM5GRDhmZX/bkHki3BBkyjQxOq7g8YNfMIOE0igpM2j6kItCP6fA9jAG7mBfHFOwiu\r\n"
-                + " a2pxXzejH3mxefUK2RfQ93aFG3Mm0BWMTkkEr0km6+M4crjuDj63+od4lmXMu8PEkirSAERH\r\n"
-                + " CzpIfluJpl/TfEhQ9kMljPaAFApt1iLzaIPyOTIUQx+pWRbuVGE52+Z+Sbco1m/1+9gKWyk7\r\n"
-                + " S9flEbozdtNIadQSOfhcl+wMaG/R8Y7166HilWhzz9uF6u7gv/VIMQ==;\r\n"
+        String expectedSignature = "DKIM-Signature: a=rsa-sha256; q=dns/txt; b=C+1++2C84m11IB3g95xLH9fMGUC/eDf8hz\r\n"
+                + " v267Htlr010KmPOa+ljSTVGzWUnsor9JXIDXwla7JEMixM5GRDhmZX/bkHki3BBkyjQxOq7g\r\n"
+                + " 8YNfMIOE0igpM2j6kItCP6fA9jAG7mBfHFOwiua2pxXzejH3mxefUK2RfQ93aFG3Mm0BWMTk\r\n"
+                + " kEr0km6+M4crjuDj63+od4lmXMu8PEkirSAERHCzpIfluJpl/TfEhQ9kMljPaAFApt1iLzaI\r\n"
+                + " PyOTIUQx+pWRbuVGE52+Z+Sbco1m/1+9gKWyk7S9flEbozdtNIadQSOfhcl+wMaG/R8Y7166\r\n"
+                + " HilWhzz9uF6u7gv/VIMQ==;\r\n"
                 + " c=simple; s=selector2; d=messiah.edu; v=1;\r\n"
                 + " bh=6pQY5V6Dw8mCYWq017gfbpv+x2X4GvOhIIZtKw6iU6g=; h=date:from:subject;";
-        String expectedSignature2 = "DKIM-Signature: a=rsa-sha1; q=dns/txt; b=\r\n"
-                + " KZAV2MxR3rpgiMusBSzFlMX2AdiloPGzz1nwSFN3XCZf3negA5PePSbHzB+49ZI0guESW1tJ\r\n"
-                + " qhs5ke3lSTq/06B6y6AIreAVneZMetOlZQT6iKYWSkKJLrXB/lQMDWjsy73X8aiaVXCpnAY0\r\n"
-                + " IKy5YHNZe0deFEsiVf6ooXGxxm3ZkDNJx4kFM+LO+Cc4SXSj+XbN9U32WPMb6NwMYGt/3JqC\r\n"
-                + " Efp33mQSM8kktisvNiNOVMLAcDH7JsxL+ZvMhcyR9ysoyxZYbA3YjiGplrawANQhOBMmskjt\r\n"
-                + " dbtMy80J1vYK/7QHqr/k1jvSexSXtqENKdsdhSRvFYn0zZVE5RF64w==;\r\n"
+        String expectedSignature2 = "DKIM-Signature: a=rsa-sha1; q=dns/txt; b=KZAV2MxR3rpgiMusBSzFlMX2AdiloPGzz1nw\r\n"
+                + " SFN3XCZf3negA5PePSbHzB+49ZI0guESW1tJqhs5ke3lSTq/06B6y6AIreAVneZMetOlZQT6\r\n"
+                + " iKYWSkKJLrXB/lQMDWjsy73X8aiaVXCpnAY0IKy5YHNZe0deFEsiVf6ooXGxxm3ZkDNJx4kF\r\n"
+                + " M+LO+Cc4SXSj+XbN9U32WPMb6NwMYGt/3JqCEfp33mQSM8kktisvNiNOVMLAcDH7JsxL+ZvM\r\n"
+                + " hcyR9ysoyxZYbA3YjiGplrawANQhOBMmskjtdbtMy80J1vYK/7QHqr/k1jvSexSXtqENKdsd\r\n"
+                + " hSRvFYn0zZVE5RF64w==;\r\n"
                 + " c=simple; s=selector2; d=messiah.edu; v=1; bh=q6DWKdHUzNbVPt6YBbD1KOai/b8=;\r\n"
                 + " h=date:from:subject;";
-        String expectedSignature3 = "DKIM-Signature: a=rsa-sha256; q=dns/txt; b=\r\n"
-                + " UtvF5klyckyu+x/qq5QWauomFRNMBYjt5ozWB4k7wWAolnhbgWZ2pwfdnkjygJxqwWpb8YQr\r\n"
-                + " M9oM1umMc+Lh1icGMzRERkADy1EMHFrhxMfjLsu8tnU2A23Z+Pjc9ZSuLJIelPoPZt8cZNX6\r\n"
-                + " aEkLBm/PFy8mct0FMsZGTJEQKAOOLwpKk2XLEaGdgsCY8C11BHIyKP5ahx53neAQFot299qx\r\n"
-                + " /4274+v/0ydPtHDJO007s3QTbHJbhcIsWzGwTCY/Ukx4lqSg+9COTFqVlTcF20HvB9Vm6DUi\r\n"
-                + " xFSaocxZmja2yewLh4+QPSqU2m3j7W6v7BkPYOqpQCeBy39SOU3rDw==;\r\n"
+        String expectedSignature3 = "DKIM-Signature: a=rsa-sha256; q=dns/txt; b=UtvF5klyckyu+x/qq5QWauomFRNMBYjt5o\r\n"
+                + " zWB4k7wWAolnhbgWZ2pwfdnkjygJxqwWpb8YQrM9oM1umMc+Lh1icGMzRERkADy1EMHFrhxM\r\n"
+                + " fjLsu8tnU2A23Z+Pjc9ZSuLJIelPoPZt8cZNX6aEkLBm/PFy8mct0FMsZGTJEQKAOOLwpKk2\r\n"
+                + " XLEaGdgsCY8C11BHIyKP5ahx53neAQFot299qx/4274+v/0ydPtHDJO007s3QTbHJbhcIsWz\r\n"
+                + " GwTCY/Ukx4lqSg+9COTFqVlTcF20HvB9Vm6DUixFSaocxZmja2yewLh4+QPSqU2m3j7W6v7B\r\n"
+                + " kPYOqpQCeBy39SOU3rDw==;\r\n"
                 + " c=simple; s=selector3; d=messiah.edu; v=1;\r\n"
                 + " bh=6pQY5V6Dw8mCYWq017gfbpv+x2X4GvOhIIZtKw6iU6g=; h=date:from:subject;";
 
@@ -841,6 +841,28 @@ public class DKIMTest {
             assertThat(verifier.verify(new ByteArrayInputStream(signed.getBytes(StandardCharsets.US_ASCII))))
                     .as("c=%s", c)
                     .hasSize(1);
+        }
+    }
+
+    @Test
+    public void signatureValueShouldStartOnTheLineOfItsTag() throws Exception {
+        // Gmail hashes the FWS between "b=" and the value instead of deleting it with the value
+        String message = "From: joe@messiah.edu\r\nSubject: hi\r\n\r\nbody\r\n";
+        StringBuilder q = new StringBuilder("dns/txt");
+        for (int i = 0; i < 10; i++) {
+            for (String c : new String[] {"simple/simple", "relaxed/relaxed"}) {
+                String template = "v=1; a=rsa-sha256; c=" + c + "; d=messiah.edu; s=selector2; q=" + q + "; h=from:subject;";
+                String field = new DKIMSigner(template, TestKeys.privateKey)
+                        .sign(new ByteArrayInputStream(message.getBytes(StandardCharsets.US_ASCII)));
+
+                assertThat(field).as("q=%s; c=%s", q, c).containsPattern("\\sb=[A-Za-z0-9+/]");
+                verifier.resetResults();
+                String signed = field + "\r\n" + message;
+                assertThat(verifier.verify(new ByteArrayInputStream(signed.getBytes(StandardCharsets.US_ASCII))))
+                        .as("q=%s; c=%s", q, c)
+                        .hasSize(1);
+            }
+            q.append(":dns/txt");
         }
     }
 
