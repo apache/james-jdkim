@@ -530,10 +530,13 @@ public class TagValue {
     private static final int FIELD_NAME_LENGTH = "DKIM-Signature:".length();
 
     /**
-     * Folds the representation with CRLF + SP, as RFC 6376 section 3.5 allows. The b= value goes on
-     * continuation lines of its own and the next tag on a new line, so that the folding of the other
-     * tags does not depend on b=: removing the b= value (with its FWS) gives back the representation
-     * generated with an empty b=, which is the one the signature is computed over.
+     * Folds the representation with CRLF + SP, as RFC 6376 section 3.5 allows. The b= value ends its
+     * last line and the next tag starts a new one, so that the folding of the other tags does not
+     * depend on b=: removing the b= value (with its FWS) gives back the representation generated with
+     * an empty b=, which is the one the signature is computed over.
+     * <p>
+     * The b= value starts on the line of its tag: RFC 6376 section 3.7 deletes the FWS that surrounds
+     * it, but Gmail keeps a FWS right after "b=" and then fails the signature.
      */
     private String foldedRepresentation() {
         StringBuilder res = new StringBuilder();
@@ -543,16 +546,24 @@ public class TagValue {
             String value = getValue(tag).toString();
             if ("b".equals(tag)) {
                 String prefix = " b=";
-                if (breakBeforeNextTag || column + prefix.length() + 1 > FOLDING_WIDTH) {
+                // room for at least one character of the value and the ";"
+                if (breakBeforeNextTag || column + prefix.length() + 2 > FOLDING_WIDTH) {
                     res.append("\r\n");
                     column = 0;
                 }
                 res.append(prefix);
                 column += prefix.length();
-                for (int i = 0; i < value.length(); i += B64_CHUNK) {
-                    String chunk = value.substring(i, Math.min(value.length(), i + B64_CHUNK));
-                    res.append("\r\n ").append(chunk);
-                    column = 1 + chunk.length();
+                int start = 0;
+                while (start < value.length()) {
+                    if (start > 0) {
+                        res.append("\r\n ");
+                        column = 1;
+                    }
+                    int chunk = Math.min(B64_CHUNK, FOLDING_WIDTH - column - 1);
+                    int end = Math.min(value.length(), start + chunk);
+                    res.append(value, start, end);
+                    column += end - start;
+                    start = end;
                 }
                 res.append(";");
                 breakBeforeNextTag = true;
