@@ -20,6 +20,7 @@
 package org.apache.james.jdkim;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
+import org.apache.james.jdkim.impl.CompoundBodyHasher;
 import org.apache.james.jdkim.impl.Message;
 import java.util.Base64;
 import java.security.Signature;
@@ -548,6 +549,32 @@ public class DKIMVerifierTest {
         assertThat(calls.get()).isBetween(1, 2);
         assertThat(verifier.getResults()).hasSize(10);
         assertThat(verifier.getResults().subList(2, 10)).allMatch(r -> r.getResultType() == Result.Type.TEMPERROR);
+    }
+
+    @Test
+    public void signaturesHashingTheSameOctetsShouldShareTheirHasher() throws Exception {
+        String mail = "From: joe@messiah.edu\r\n\r\nsigned  body\r\nappended\r\n";
+        StringBuilder signed = new StringBuilder();
+        for (String tags : new String[] {"c=simple/simple", "c=relaxed/simple", "c=simple/relaxed", "c=relaxed/relaxed", "c=simple/simple; l=14", "c=simple/simple; l=014"}) {
+            String template = "v=1; a=rsa-sha256; d=messiah.edu; h=from; s=selector2; " + tags + ";";
+            String body = tags.contains("l=") ? mail.replace("appended\r\n", "") : mail;
+            String field = new DKIMSigner(template, TestKeys.privateKey)
+                    .sign(new ByteArrayInputStream(body.getBytes(StandardCharsets.US_ASCII)));
+            signed.append(field).append("\r\n").append(field).append("\r\n");
+        }
+        DKIMVerifier verifier = new DKIMVerifier(new MockPublicKeyRecordRetriever(
+                "v=DKIM1; k=rsa; p=" + Base64.getEncoder().encodeToString(TestKeys.publicKey.getEncoded()), "selector2", "messiah.edu"));
+
+        CompoundBodyHasher hasher = (CompoundBodyHasher) verifier.newBodyHasher(
+                new Message(new ByteArrayInputStream((signed + mail).getBytes(StandardCharsets.US_ASCII))));
+        assertThat(hasher.getJobs()).hasSize(12);
+        assertThat(hasher.getJobs().stream().map(job -> job.getBodyHasher().getOutputStream()).distinct()).hasSize(3);
+
+        assertThat(verifier.verify(new ByteArrayInputStream((signed + mail).getBytes(StandardCharsets.US_ASCII)))).hasSize(12);
+        assertThat(verifier.getResults().stream().filter(result -> result.getWarning() != null)).hasSize(4);
+
+        String altered = mail.replace("signed  body", "signed body");
+        assertThat(verifier.verify(new ByteArrayInputStream((signed + altered).getBytes(StandardCharsets.US_ASCII)))).hasSize(4);
     }
 
     @Test

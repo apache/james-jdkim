@@ -22,6 +22,8 @@ package org.apache.james.jdkim.impl;
 import java.io.OutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.List;
 
 import org.apache.james.jdkim.api.BodyHasher;
 import org.apache.james.jdkim.api.SignatureRecord;
@@ -40,6 +42,11 @@ public class BodyHasherImpl implements BodyHasher {
     private DigestOutputStream digesterOS;
     private OutputStream out;
     private LimitedOutputStream limited;
+    // what the digest depends on, besides the body
+    private final List<Object> hashedOctets;
+    // the hasher whose streams this one uses, itself unless hashLike was called
+    private BodyHasherImpl hasher = this;
+    private byte[] digest;
 
     public BodyHasherImpl(SignatureRecord sign) throws PermFailException {
         MessageDigest md;
@@ -76,6 +83,7 @@ public class BodyHasherImpl implements BodyHasher {
             out = new DebugOutputStream(out);
         out = prepareCanonicalizerOutputStream(limit, relaxedBody, out);
 
+        this.hashedOctets = Arrays.asList(md.getAlgorithm(), relaxedBody, limit);
         this.sign = sign;
         this.digesterOS = dout;
         this.out = out;
@@ -96,10 +104,32 @@ public class BodyHasherImpl implements BodyHasher {
     }
 
     /**
+     * Hashers with equal values get the same digest from the same body: see {@link #hashLike(BodyHasherImpl)}.
+     *
+     * @return the hash algorithm, the body canonicalization and the l= limit
+     */
+    public List<Object> getHashedOctets() {
+        return hashedOctets;
+    }
+
+    /**
+     * Makes this hasher use the output stream and the digest of another one, so that the body is hashed once for
+     * both. To be called before the body is written.
+     *
+     * @param other a hasher with the same {@link #getHashedOctets()}
+     */
+    public void hashLike(BodyHasherImpl other) {
+        if (!hashedOctets.equals(other.hashedOctets)) {
+            throw new IllegalArgumentException("Not the same body hash: " + hashedOctets + " and " + other.hashedOctets);
+        }
+        this.hasher = other.hasher;
+    }
+
+    /**
      * @see org.apache.james.jdkim.api.BodyHasher#getOutputStream()
      */
     public OutputStream getOutputStream() {
-        return out;
+        return hasher.out;
     }
 
     public SignatureRecord getSignatureRecord() {
@@ -113,11 +143,17 @@ public class BodyHasherImpl implements BodyHasher {
      * @return a number of octets, 0 when the signature has no l= tag
      */
     public long getUnsignedBodyOctets() {
-        return limited == null ? 0 : limited.getDroppedBytes();
+        return hasher.limited == null ? 0 : hasher.limited.getDroppedBytes();
     }
 
+    /**
+     * @return the body hash, the same on each call. The body can not be written any more.
+     */
     public byte[] getDigest() {
-        return digesterOS.getDigest();
+        if (hasher.digest == null) {
+            hasher.digest = hasher.digesterOS.getDigest();
+        }
+        return hasher.digest.clone();
     }
 
 }

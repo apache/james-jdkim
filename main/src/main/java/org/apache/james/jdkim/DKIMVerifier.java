@@ -340,6 +340,8 @@ public class DKIMVerifier {
         // the inputstream only once.
         // One job per field, even for byte-identical fields: each one gets its own result.
         List<CompoundBodyHasher.Job> jobs = new ArrayList<>();
+        // the signatures that hash the same octets share a hasher
+        Map<List<Object>, BodyHasherImpl> bodyHashers = new HashMap<>();
         int processedSignatures = 0;
         // the fields past the cap all get this one exception: its message and stack are the same for each
         PermFailException tooManySignatures = null;
@@ -440,6 +442,13 @@ public class DKIMVerifier {
                     // we track all canonicalizations+limit+bodyHash we
                     // see so to be able to check all of them in a single
                     // stream run.
+                    // a subclass may do more than hashing these octets: it is left alone
+                    if (bhj.getClass() == BodyHasherImpl.class) {
+                        BodyHasherImpl same = bodyHashers.putIfAbsent(bhj.getHashedOctets(), bhj);
+                        if (same != null) {
+                            bhj.hashLike(same);
+                        }
+                    }
                     job.setBodyHasher(bhj);
 
                 } else {
