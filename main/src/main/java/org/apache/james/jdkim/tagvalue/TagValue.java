@@ -236,7 +236,7 @@ public class TagValue {
         }
     }
 
-    private static boolean isFWSChar(char c) {
+    static boolean isFWSChar(char c) {
         return c == ' ' || c == '\t' || c == '\r' || c == '\n';
     }
 

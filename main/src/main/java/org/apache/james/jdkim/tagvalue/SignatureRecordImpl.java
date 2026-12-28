@@ -172,7 +172,11 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
             return;
         }
         for (String copy : z.toString().split("\\|", -1)) {
-            String trimmed = copy.replaceFirst("^[ \\t\\r\\n]+", "");
+            int start = 0;
+            while (start < copy.length() && isFWSChar(copy.charAt(start))) {
+                start++;
+            }
+            String trimmed = copy.substring(start);
             if (!COPIED_HEADER_FIELD.matcher(trimmed).matches()) {
                 throw new IllegalStateException("Invalid z= [" + z + "]: copy [" + copy
                         + "] is not hdr-name [FWS] \":\" qp-hdr-value (RFC 6376 section 3.5)");
@@ -201,6 +205,9 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
      * @return whether it is well-formed UTF-8
      */
     static boolean isWellFormedUtf8(CharSequence octets) {
+        if (isAscii(octets)) {
+            return true;
+        }
         byte[] bytes = new byte[octets.length()];
         for (int k = 0; k < bytes.length; k++) {
             char c = octets.charAt(k);
@@ -218,6 +225,15 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         } catch (CharacterCodingException e) {
             return false;
         }
+    }
+
+    private static boolean isAscii(CharSequence octets) {
+        for (int k = 0; k < octets.length(); k++) {
+            if (octets.charAt(k) > 0x7F) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

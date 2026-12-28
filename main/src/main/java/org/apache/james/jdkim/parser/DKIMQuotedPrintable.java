@@ -19,8 +19,6 @@
  
 package org.apache.james.jdkim.parser;
 
-import java.util.Arrays;
-
 public class DKIMQuotedPrintable {
     public static String dkimQuotedPrintableDecode(CharSequence input)
             throws IllegalArgumentException {
@@ -71,10 +69,9 @@ public class DKIMQuotedPrintable {
                     break;
                 case 1:
                 case 2:
-                    if (input.charAt(i) >= '0' && input.charAt(i) <= '9'
-                            || input.charAt(i) >= 'A' && input.charAt(i) <= 'F') {
-                        int v = Arrays.binarySearch("0123456789ABCDEF".getBytes(),
-                                (byte) input.charAt(i));
+                    char c = input.charAt(i);
+                    if (c >= '0' && c <= '9' || c >= 'A' && c <= 'F') {
+                        int v = c <= '9' ? c - '0' : c - 'A' + 10;
                         if (state == 1) {
                             state = 2;
                             d = v;
