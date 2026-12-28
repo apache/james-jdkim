@@ -25,6 +25,7 @@ import java.util.Base64;
 import java.security.Signature;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -44,6 +45,7 @@ import org.apache.james.jdkim.api.PublicKeyRecordRetriever;
 import org.apache.james.jdkim.api.Result;
 import org.apache.james.jdkim.api.SignatureRecord;
 import org.apache.james.jdkim.api.VerifierOptions;
+import org.apache.james.jdkim.exceptions.CompositeFailException;
 import org.apache.james.jdkim.exceptions.FailException;
 import org.apache.james.jdkim.exceptions.PermFailException;
 import org.apache.james.jdkim.exceptions.TempFailException;
@@ -464,5 +466,28 @@ public class DKIMVerifierTest {
         assertThatThrownBy(() -> verifier.verify(new ByteArrayInputStream(mail.getBytes(StandardCharsets.US_ASCII))))
                 .isInstanceOf(TempFailException.class);
         assertThat(verifier.getResults()).extracting(Result::getResultType).containsExactly(Result.Type.TEMPERROR);
+    }
+
+    private static final String REFUSED_SIGNATURE = "DKIM-Signature: v=1; a=rsa-sha512; d=example.com; s=s; h=from; bh=AAAA; b=AAAA\r\n";
+
+    @Test
+    public void refusedSignaturesShouldHaveNoStackTraceButTheThrownException() {
+        String from = "From: joe@example.com\r\n\r\nbody\r\n";
+        DKIMVerifier verifier = new DKIMVerifier(new MockPublicKeyRecordRetriever());
+
+        CompositeFailException several = catchThrowableOfType(() -> verifier.verify(new ByteArrayInputStream(
+                (REFUSED_SIGNATURE + REFUSED_SIGNATURE + from).getBytes(StandardCharsets.US_ASCII))), CompositeFailException.class);
+        PermFailException single = catchThrowableOfType(() -> verifier.verify(new ByteArrayInputStream(
+                (REFUSED_SIGNATURE + from).getBytes(StandardCharsets.US_ASCII))), PermFailException.class);
+
+        assertThat(several.getStackTrace()).isNotEmpty();
+        assertThat(several.getExceptions()).hasSize(2).allSatisfy(e -> {
+            assertThat(e).isInstanceOf(PermFailException.class).hasMessageContaining("Unsupported signature algorithm");
+            assertThat(e.getStackTrace()).isEmpty();
+            assertThat(e.getCause()).isInstanceOf(IllegalStateException.class);
+            assertThat(e.getCause().getStackTrace()).isEmpty();
+        });
+        assertThat(single).hasMessageContaining("Unsupported signature algorithm");
+        assertThat(single.getStackTrace()).isNotEmpty();
     }
 }

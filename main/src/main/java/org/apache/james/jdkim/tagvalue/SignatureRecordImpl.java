@@ -60,7 +60,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
     public static HashMethod checkAlgorithm(CharSequence algorithm) {
         HashMethod hashMethod = algorithm == null ? null : ALGORITHMS.get(algorithm.toString());
         if (hashMethod == null) {
-            throw new IllegalStateException("Unsupported signature algorithm (a=): " + algorithm
+            throw new RecordSyntaxException("Unsupported signature algorithm (a=): " + algorithm
                     + ", expected one of " + ALGORITHMS.keySet());
         }
         return hashMethod;
@@ -81,7 +81,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         checkDomainName("s=", selector.toString(), 1, !strict);
         int queryNameLength = selector.length() + "._domainkey.".length() + d.length();
         if (queryNameLength > MAX_DOMAIN_NAME_LENGTH) {
-            throw new IllegalStateException("Key query name s._domainkey.d is " + queryNameLength
+            throw new RecordSyntaxException("Key query name s._domainkey.d is " + queryNameLength
                     + " octets long, over " + MAX_DOMAIN_NAME_LENGTH);
         }
     }
@@ -99,20 +99,20 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
             labels++;
         }
         if (labels < minLabels) {
-            throw new IllegalStateException("Invalid " + what + " [" + name + "]: at least " + minLabels + " labels expected");
+            throw new RecordSyntaxException("Invalid " + what + " [" + name + "]: at least " + minLabels + " labels expected");
         }
         for (int start = 0; start <= name.length(); ) {
             int dot = name.indexOf('.', start);
             int end = dot == -1 ? name.length() : dot;
             String label = name.substring(start, end);
             if (!TagSyntax.isSubDomain(label, underscore)) {
-                throw new IllegalStateException("Invalid " + what + " [" + name + "]: label [" + label
+                throw new RecordSyntaxException("Invalid " + what + " [" + name + "]: label [" + label
                         + "] is not a sub-domain (RFC 6376 section 3.5)");
             }
             start = end + 1;
         }
         if (name.length() > MAX_DOMAIN_NAME_LENGTH) {
-            throw new IllegalStateException("Invalid " + what + " [" + name + "]: over " + MAX_DOMAIN_NAME_LENGTH + " octets");
+            throw new RecordSyntaxException("Invalid " + what + " [" + name + "]: over " + MAX_DOMAIN_NAME_LENGTH + " octets");
         }
     }
 
@@ -136,15 +136,15 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         String value = identity.toString();
         int at = value.lastIndexOf('@');
         if (at == -1) {
-            throw new IllegalStateException("Invalid i= [" + value + "]: no @");
+            throw new RecordSyntaxException("Invalid i= [" + value + "]: no @");
         }
         String localPart = value.substring(0, at);
         if (!LOCAL_PART.matcher(localPart).matches()) {
-            throw new IllegalStateException("Invalid i= [" + value + "]: the local part is neither a Dot-string"
+            throw new RecordSyntaxException("Invalid i= [" + value + "]: the local part is neither a Dot-string"
                     + " nor a Quoted-string (RFC 5321)");
         }
         if (!isWellFormedUtf8(localPart)) {
-            throw new IllegalStateException("Invalid i= [" + value + "]: the local part is not well-formed UTF-8"
+            throw new RecordSyntaxException("Invalid i= [" + value + "]: the local part is not well-formed UTF-8"
                     + " (RFC 8616 section 4)");
         }
         checkDomainName("i= domain", value.substring(at + 1), 2, false);
@@ -178,7 +178,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
             }
             String trimmed = copy.substring(start);
             if (!COPIED_HEADER_FIELD.matcher(trimmed).matches()) {
-                throw new IllegalStateException("Invalid z= [" + z + "]: copy [" + copy
+                throw new RecordSyntaxException("Invalid z= [" + z + "]: copy [" + copy
                         + "] is not hdr-name [FWS] \":\" qp-hdr-value (RFC 6376 section 3.5)");
             }
             // only the qp-hdr-value is quoted-printable: hdr-name may hold "=", and is ASCII
@@ -187,11 +187,11 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
             try {
                 wellFormed = isWellFormedUtf8(dkimQuotedPrintableDecode(value));
             } catch (IllegalArgumentException e) {
-                throw new IllegalStateException("Invalid z= [" + z + "]: copy [" + copy
+                throw new RecordSyntaxException("Invalid z= [" + z + "]: copy [" + copy
                         + "] cannot be decoded: " + e.getMessage(), e);
             }
             if (!wellFormed) {
-                throw new IllegalStateException("Invalid z= [" + z + "]: copy [" + copy
+                throw new RecordSyntaxException("Invalid z= [" + z + "]: copy [" + copy
                         + "] is not well-formed UTF-8 (RFC 8616 section 4)");
             }
         }
@@ -275,11 +275,11 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         // TODO: what about v=0.5 and no v= at all?
         // do specs allow parsing? what should we check?
         if (!"1".equals(getValue("v")))
-            throw new IllegalStateException(
+            throw new RecordSyntaxException(
                     "Invalid DKIM-Signature version (expected '1'): "
                             + getValue("v"));
         if (getValue("h").length() == 0)
-            throw new IllegalStateException("Tag h= cannot be empty.");
+            throw new RecordSyntaxException("Tag h= cannot be empty.");
 
         checkAlgorithm(getValue("a"));
         checkSdidAndSelector(getValue("d"), getValue("s"), strict);
@@ -292,23 +292,23 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         try {
             identity = getIdentity();
         } catch (IllegalArgumentException e) {
-            throw new IllegalStateException("Identity (i=) declaration cannot be parsed. Probably due to missing quoted printable encoding", e);
+            throw new RecordSyntaxException("Identity (i=) declaration cannot be parsed. Probably due to missing quoted printable encoding", e);
         }
 
         checkIdentity(identity.toString(), getValue("d").toString());
 
         // RFC 6376 section 3.5: sig-t-tag = %x74 [FWS] "=" [FWS] 1*12DIGIT
         if (getValue("t") != null && !TagSyntax.isDigits(getValue("t"), 12))
-            throw new IllegalStateException("Invalid signature timestamp (t=): " + getValue("t"));
+            throw new RecordSyntaxException("Invalid signature timestamp (t=): " + getValue("t"));
 
         // RFC 6376 section 3.5: sig-l-tag = %x6c [FWS] "=" [FWS] 1*76DIGIT
         if (!ALL.equals(getValue("l")) && !TagSyntax.isDigits(getValue("l"), 76))
-            throw new IllegalStateException("Invalid body length (l=): " + getValue("l"));
+            throw new RecordSyntaxException("Invalid body length (l=): " + getValue("l"));
 
         // RFC 6376 section 3.5: x= MUST be greater than t= if both are present
         if (getValue("x") != null && TagSyntax.isDigits(getValue("x"), 12) && getValue("t") != null
                 && Long.parseLong(getValue("x").toString()) <= Long.parseLong(getValue("t").toString()))
-            throw new IllegalStateException("Signature expiration (x=) must be greater than its timestamp (t=)");
+            throw new RecordSyntaxException("Signature expiration (x=) must be greater than its timestamp (t=)");
 
         checkIdentity(identity, strict);
 
@@ -317,11 +317,11 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         if (getValue("x") != null) {
             // RFC 6376 section 3.5: sig-x-tag = %x78 [FWS] "=" [FWS] 1*12DIGIT
             if (!TagSyntax.isDigits(getValue("x"), 12))
-                throw new IllegalStateException("Invalid expiration (x=): " + getValue("x"));
+                throw new RecordSyntaxException("Invalid expiration (x=): " + getValue("x"));
             long expiration = Long.parseLong(getValue("x").toString());
             long lifetime = (expiration - System.currentTimeMillis() / 1000);
             if (lifetime < 0) {
-                throw new IllegalStateException("Signature is expired since "
+                throw new RecordSyntaxException("Signature is expired since "
                         + getTimeMeasure(lifetime) + ".");
             }
         }
@@ -329,7 +329,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         // when "h=" does not contain "from" return PERMFAIL (From field not
         // signed).
         if (!isInListCaseInsensitive("from", getHeaders()))
-            throw new IllegalStateException("From field not signed");
+            throw new RecordSyntaxException("From field not signed");
         // TODO support ignoring signature for certain d values (externally to
         // this class).
     }
@@ -346,7 +346,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
                 && domain.charAt(domain.length() - d.length() - 1) == '.'
                 && domain.regionMatches(true, domain.length() - d.length(), d, 0, d.length());
         if (!sameDomain && !subDomain)
-            throw new IllegalStateException("Identity (i=) domain mismatch: expected [optional]@[optional.]domain-from-d-attribute");
+            throw new RecordSyntaxException("Identity (i=) domain mismatch: expected [optional]@[optional.]domain-from-d-attribute");
     }
 
     /**
@@ -355,7 +355,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
     static int identityAt(String identity) {
         int pAt = identity.indexOf('@');
         if (pAt == -1 || identity.indexOf('@', pAt + 1) != -1)
-            throw new IllegalStateException("Identity (i=) must contain exactly one '@': " + identity);
+            throw new RecordSyntaxException("Identity (i=) must contain exactly one '@': " + identity);
         return pAt;
     }
 
@@ -437,7 +437,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         int pHyphen = a.indexOf('-');
         // TODO x-sig-a-tag-h = ALPHA *(ALPHA / DIGIT)
         if (pHyphen == -1)
-            throw new IllegalStateException(
+            throw new RecordSyntaxException(
                     "Invalid hash algorythm (key type): " + a);
         return a.subSequence(0, pHyphen);
     }
@@ -450,7 +450,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         int pHyphen = a.indexOf('-');
         // TODO x-sig-a-tag-h = ALPHA *(ALPHA / DIGIT)
         if (pHyphen == -1)
-            throw new IllegalStateException("Invalid hash method: " + a);
+            throw new RecordSyntaxException("Invalid hash method: " + a);
         return a.subSequence(pHyphen + 1, a.length());
     }
 
@@ -461,7 +461,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         String a = getValue("a").toString();
         int pHyphen = a.indexOf('-');
         if (pHyphen == -1)
-            throw new IllegalStateException("Invalid hash method: " + a);
+            throw new RecordSyntaxException("Invalid hash method: " + a);
         if (a.length() > pHyphen + 3 && a.charAt(pHyphen + 1) == 's'
                 && a.charAt(pHyphen + 2) == 'h' && a.charAt(pHyphen + 3) == 'a') {
             return "sha-" + a.subSequence(pHyphen + 4, a.length());
@@ -548,7 +548,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         for (String flagsString : flagsStrings) {
             CharSequence method = trimFWS(flagsString, 0, flagsString.length() - 1, true);
             if (strict && !QUERY_METHOD.matcher(method).matches()) {
-                throw new IllegalStateException("Invalid q= [" + flags + "]: entry [" + method
+                throw new RecordSyntaxException("Invalid q= [" + flags + "]: entry [" + method
                         + "] is not type [\"/\" qp-hdr-value] (RFC 6376 section 3.5)");
             }
             res.add(method);

@@ -162,7 +162,7 @@ public class TagValue {
             if (equal == -1) {
                 // only FWS may follow the final ";"
                 if (!isFWS(data, i, data.length())) {
-                    throw new IllegalStateException(
+                    throw new RecordSyntaxException(
                             "Unexpected termination at position " + i + ": "
                                     + data + " | [" + data.substring(i) + "]");
                 }
@@ -177,7 +177,7 @@ public class TagValue {
             }
 
             if (equal > next) {
-                throw new IllegalStateException("Found ';' before '=' in "
+                throw new RecordSyntaxException("Found ';' before '=' in "
                         + data);
             }
 
@@ -188,17 +188,17 @@ public class TagValue {
             }
             CharSequence tag = trimFWS(data, i, equal - 1, true).toString();
             if (VALIDATION && !isTagName(tag)) {
-                throw new IllegalStateException("Syntax error in tag: " + tag);
+                throw new RecordSyntaxException("Syntax error in tag: " + tag);
             }
             String tagString = tag.toString();
             if (tagValues.containsKey(tagString)) {
-                throw new IllegalStateException(
+                throw new RecordSyntaxException(
                         "Syntax error (duplicate tag): " + tag);
             }
 
             CharSequence value = trimFWS(data, equal + 1, next - 1, true);
             if (VALIDATION && !isValue(value)) {
-                throw new IllegalStateException("Syntax error in value: "
+                throw new RecordSyntaxException("Syntax error in value: "
                         + value);
             }
 
@@ -225,13 +225,13 @@ public class TagValue {
         if (contentStart == end) {
             // no content: the run holds the FWS before and the FWS after an empty value
             if (!isTwoFWS(data, start, end)) {
-                throw new IllegalStateException("Syntax error: whitespace that is not FWS in ["
+                throw new RecordSyntaxException("Syntax error: whitespace that is not FWS in ["
                         + data.substring(start, end) + "]");
             }
             return;
         }
         if (!isFWS(data, start, contentStart) || !isFWS(data, contentEnd, end)) {
-            throw new IllegalStateException("Syntax error: whitespace that is not FWS in ["
+            throw new RecordSyntaxException("Syntax error: whitespace that is not FWS in ["
                     + data.substring(start, end) + "]");
         }
     }
@@ -427,7 +427,7 @@ public class TagValue {
         // check mandatory fields
         for (String tag : mandatoryTags) {
             if (getValue(tag) == null)
-                throw new IllegalStateException("Missing mandatory tag: " + tag);
+                throw new RecordSyntaxException("Missing mandatory tag: " + tag);
         }
     }
 
@@ -444,7 +444,7 @@ public class TagValue {
         // SPEC: entry *( [FWS] ":" [FWS] entry ): neither an empty list nor a trailing ":"
         String trimmed = h.trim();
         if (strict && (trimmed.isEmpty() || trimmed.charAt(trimmed.length() - 1) == ':')) {
-            throw new IllegalStateException("Syntax error in list: empty entry in [" + h + "]");
+            throw new RecordSyntaxException("Syntax error in list: empty entry in [" + h + "]");
         }
         for (int i = 0; i < h.length(); i++) {
             int p = h.indexOf(':', i);
@@ -453,7 +453,7 @@ public class TagValue {
             CharSequence cs = trimFWS(h, i, p - 1, false);
             if (VALIDATION) {
                 if (!isEntry.test(cs))
-                    throw new IllegalStateException(
+                    throw new RecordSyntaxException(
                             "Syntax error in field name: " + cs);
             }
             headers.add(cs);

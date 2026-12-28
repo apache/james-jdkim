@@ -70,15 +70,15 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
             // if "v" is specified it must be the first tag
             String firstKey = tagSet().iterator().next();
             if (!"v".equals(firstKey))
-                throw new IllegalStateException(
+                throw new RecordSyntaxException(
                         "Existing v= tag MUST be the first in the record list ("
                                 + firstKey + ")");
         }
         if (!"DKIM1".equals(getValue("v")))
-            throw new IllegalStateException(
+            throw new RecordSyntaxException(
                     "Unknown version for v= (expected DKIM1): " + getValue("v"));
         if ("".equals(getValue("p")))
-            throw new IllegalStateException("Revoked key. 'p=' in record");
+            throw new RecordSyntaxException("Revoked key. 'p=' in record");
         if (strict) {
             // a malformed list is a key syntax error (RFC 6376 section 6.1.2)
             getServiceTypes();
@@ -224,11 +224,11 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
      */
     private static void checkGranularity(String g) {
         if (VALIDATION && !isGranularity(g)) {
-            throw new IllegalStateException("Syntax error in granularity: " + g);
+            throw new RecordSyntaxException("Syntax error in granularity: " + g);
         }
         int star = g.indexOf('*');
         if (star != -1 && g.indexOf('*', star + 1) != -1) {
-            throw new IllegalStateException("Invalid granularity using more than one wildcard: " + g);
+            throw new RecordSyntaxException("Invalid granularity using more than one wildcard: " + g);
         }
     }
 
@@ -290,22 +290,22 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
         try {
             // only rsa-* signatures are implemented: never let DNS data pick the KeyFactory
             if (!"rsa".equalsIgnoreCase(getValue("k").toString()))
-                throw new IllegalStateException("Unsupported key type: " + getValue("k"));
+                throw new RecordSyntaxException("Unsupported key type: " + getValue("k"));
             byte[] key = decodeBase64(getValue("p"));
             KeyFactory keyFactory = KeyFactory.getInstance("RSA");
             X509EncodedKeySpec pubSpec = new X509EncodedKeySpec(key);
             PublicKey publicKey = keyFactory.generatePublic(pubSpec);
             if (!(publicKey instanceof RSAPublicKey))
-                throw new IllegalStateException("Not an RSA key: " + publicKey.getAlgorithm());
+                throw new RecordSyntaxException("Not an RSA key: " + publicKey.getAlgorithm());
             return publicKey;
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("Unknown algorithm: "
                     + e.getMessage());
         } catch (InvalidKeySpecException e) {
-            throw new IllegalStateException("Invalid key spec: "
+            throw new RecordSyntaxException("Invalid key spec: "
                     + e.getMessage());
         } catch (IllegalArgumentException e) {
-            throw new IllegalStateException("Invalid key encoding: "
+            throw new RecordSyntaxException("Invalid key encoding: "
                     + e.getMessage());
         }
     }

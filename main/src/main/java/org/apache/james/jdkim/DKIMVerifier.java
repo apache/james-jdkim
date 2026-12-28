@@ -80,6 +80,31 @@ public class DKIMVerifier {
     private final ThreadLocal<List<Result>> lastResults = ThreadLocal.withInitial(Collections::emptyList);
     private final VerifierOptions options;
 
+    /**
+     * A signature refused before its key is looked up. The sender chooses how many of them a message holds, and
+     * most only end up in a {@link Result}: the stack trace is only filled in for the one that is thrown.
+     */
+    private static class RefusedSignatureException extends PermFailException {
+        private static final long serialVersionUID = -2735912047711625983L;
+
+        private RefusedSignatureException(String message, SignatureRecord signatureRecord) {
+            super(message, signatureRecord);
+        }
+
+        private RefusedSignatureException(String message, SignatureRecord signatureRecord, Exception cause) {
+            super(message, signatureRecord, cause);
+        }
+
+        @Override
+        public synchronized Throwable fillInStackTrace() {
+            return this;
+        }
+
+        private void fillInOwnStackTrace() {
+            super.fillInStackTrace();
+        }
+    }
+
     public DKIMVerifier() {
         this(new VerifierOptions.Builder().build());
     }
@@ -319,7 +344,7 @@ public class DKIMVerifier {
                     try {
                         signatureRecord = newSignatureRecord(v);
                     } catch (IllegalStateException e) {
-                        throw new PermFailException("Invalid signature record: " + e.getMessage(), signatureRecord, e);
+                        throw new RefusedSignatureException("Invalid signature record: " + e.getMessage(), signatureRecord, e);
                     }
 
                     // Specification say we MAY refuse to verify the signature.
@@ -340,7 +365,7 @@ public class DKIMVerifier {
                             } else {
                                 diffText = (diff.toMillis() / 1000) + " second(s)";
                             }
-                            throw new PermFailException("Signature date is more than "
+                            throw new RefusedSignatureException("Signature date is more than "
                                     + diffText + " in the future.", signatureRecord);
                         }
                     }
@@ -354,7 +379,7 @@ public class DKIMVerifier {
                         CharSequence headerCanonicalisation = signatureRecord.getHeaderCanonicalisationMethod();
                         if (!SignatureRecord.SIMPLE.equals(headerCanonicalisation)
                                 && !SignatureRecord.RELAXED.equals(headerCanonicalisation)) {
-                            throw new PermFailException("Unsupported canonicalization algorythm: "
+                            throw new RefusedSignatureException("Unsupported canonicalization algorythm: "
                                     + headerCanonicalisation, signatureRecord);
                         }
                         decoded = signatureRecord.getSignature();
@@ -362,19 +387,19 @@ public class DKIMVerifier {
                         // checks the hash, the body canonicalization and l=
                         bhj = newBodyHasher(signatureRecord);
                     } catch (IllegalArgumentException | IllegalStateException e) {
-                        throw new PermFailException("Invalid signature record: " + e.getMessage(), signatureRecord, e);
+                        throw new RefusedSignatureException("Invalid signature record: " + e.getMessage(), signatureRecord, e);
                     }
 
                     // RFC 8301 section 3.1: rsa-sha1 MUST NOT be used for verifying.
                     if (!options.isRsaSha1Allowed()
                             && SignatureRecordImpl.checkAlgorithm(signatureRecord) == HashMethod.SHA1) {
-                        throw new PermFailException("rsa-sha1 is not accepted (RFC 8301)", signatureRecord);
+                        throw new RefusedSignatureException("rsa-sha1 is not accepted (RFC 8301)", signatureRecord);
                     }
 
                     String unsignedInstance = unsignedSingleInstanceField(messageHeaders, signatureRecord);
                     if (unsignedInstance != null) {
                         if (options.getUnsignedDuplicateFieldPolicy() == UnsignedDuplicateFieldPolicy.REJECT) {
-                            throw new PermFailException(unsignedInstance, signatureRecord);
+                            throw new RefusedSignatureException(unsignedInstance, signatureRecord);
                         } else if (options.getUnsignedDuplicateFieldPolicy() == UnsignedDuplicateFieldPolicy.FLAG) {
                             job.setWarning(unsignedInstance);
                         }
@@ -388,7 +413,7 @@ public class DKIMVerifier {
                         signatureVerify(withoutSignature(messageHeaders, signatureIndex), signatureRecord, decoded,
                                 publicKeyRecord, signedHeadersList, signatureField.substring(0, pos));
                     } catch (IllegalArgumentException e) {
-                        throw new PermFailException("Invalid signature record: " + e.getMessage(), signatureRecord, e);
+                        throw new RefusedSignatureException("Invalid signature record: " + e.getMessage(), signatureRecord, e);
                     }
 
                     // we track all canonicalizations+limit+bodyHash we
@@ -397,8 +422,8 @@ public class DKIMVerifier {
                     job.setBodyHasher(bhj);
 
                 } else {
-                    throw new PermFailException(
-                            "unexpected bad signature field");
+                    throw new RefusedSignatureException(
+                            "unexpected bad signature field", null);
                 }
             } catch (TempFailException | PermFailException e) {
                 job.setFailure(e);
@@ -644,7 +669,11 @@ public class DKIMVerifier {
      */
     private FailException prepareException(List<FailException> signatureExceptions) {
         if (signatureExceptions.size() == 1) {
-            return signatureExceptions.get(0);
+            FailException failure = signatureExceptions.get(0);
+            if (failure instanceof RefusedSignatureException) {
+                ((RefusedSignatureException) failure).fillInOwnStackTrace();
+            }
+            return failure;
         } else {
             return new CompositeFailException(signatureExceptions, "found " + signatureExceptions.size()
                     + " invalid signatures");
