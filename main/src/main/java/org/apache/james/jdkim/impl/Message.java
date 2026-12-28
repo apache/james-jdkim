@@ -134,8 +134,14 @@ public class Message implements Headers {
         if (field == null) {
             return;
         }
-        if (field.indexOf(":") == -1 || field.charAt(0) == ' ' || field.charAt(0) == '\t') {
+        int colon = field.indexOf(":");
+        if (colon == -1 || field.charAt(0) == ' ' || field.charAt(0) == '\t') {
             throw new MimeException("Malformed header field: " + field);
+        }
+        int fold = field.indexOf("\r\n");
+        if (fold != -1 && fold < colon) {
+            // readers that unfold before they look for the name would see another name than rawName does
+            throw new MimeException("Malformed header field, folded before its colon: " + field);
         }
         all.add(field.toString());
     }

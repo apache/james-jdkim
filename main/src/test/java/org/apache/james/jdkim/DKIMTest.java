@@ -974,4 +974,19 @@ public class DKIMTest {
         }
     }
 
+    @Test
+    public void fieldNameFoldedBeforeItsColonShouldBeRejected() throws Exception {
+        String mail = "From: joe@messiah.edu\r\n\r\nbody\r\n";
+        String field = new DKIMSigner("v=1; a=rsa-sha256; c=relaxed/simple; d=messiah.edu; h=from; s=selector2;", TestKeys.privateKey)
+                .sign(new ByteArrayInputStream(mail.getBytes(StandardCharsets.US_ASCII)));
+
+        for (String extra : Arrays.asList("From\r\n : x@example.com", "From\n : x@example.com", "From \r\n\t: x@example.com")) {
+            byte[] tampered = (extra + "\r\n" + field + "\r\n" + mail).getBytes(StandardCharsets.US_ASCII);
+
+            assertThatThrownBy(() -> verifier.verify(new ByteArrayInputStream(tampered)))
+                    .as(extra)
+                    .isInstanceOf(PermFailException.class)
+                    .hasMessageContaining("folded before its colon");
+        }
+    }
 }
