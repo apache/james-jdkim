@@ -70,6 +70,15 @@ class CrlfConvertingInputStream extends InputStream {
                     break;
                 }
             }
+            // the octets up to the next line end are copied at once
+            int run = lineEnd(Math.min(limit, position + end - o)) - position;
+            if (run > 0) {
+                System.arraycopy(buffer, position, b, o, run);
+                position += run;
+                o += run;
+                afterCR = false;
+                continue;
+            }
             byte c = buffer[position++];
             if (c == '\r') {
                 afterCR = true;
@@ -79,7 +88,7 @@ class CrlfConvertingInputStream extends InputStream {
                 } else {
                     pendingLF = true;
                 }
-            } else if (c == '\n') {
+            } else {
                 if (afterCR) {
                     afterCR = false;
                     continue;
@@ -90,12 +99,20 @@ class CrlfConvertingInputStream extends InputStream {
                 } else {
                     pendingLF = true;
                 }
-            } else {
-                afterCR = false;
-                b[o++] = c;
             }
         }
         return o == off ? -1 : o - off;
+    }
+
+    /**
+     * @return the position of the first CR or LF from the current position on, or max
+     */
+    private int lineEnd(int max) {
+        int p = position;
+        while (p < max && buffer[p] != '\r' && buffer[p] != '\n') {
+            p++;
+        }
+        return p;
     }
 
     private boolean fill() throws IOException {
