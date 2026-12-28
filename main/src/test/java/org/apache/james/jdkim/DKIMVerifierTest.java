@@ -35,10 +35,12 @@ import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
 import java.security.spec.RSAPublicKeySpec;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntFunction;
 
 import org.apache.james.jdkim.api.PublicKeyRecord;
 import org.apache.james.jdkim.api.PublicKeyRecordRetriever;
@@ -489,5 +491,78 @@ public class DKIMVerifierTest {
         });
         assertThat(single).hasMessageContaining("Unsupported signature algorithm");
         assertThat(single.getStackTrace()).isNotEmpty();
+    }
+
+    private static String signatures(int count, IntFunction<String> selector) {
+        StringBuilder mail = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            mail.append("DKIM-Signature: v=1; a=rsa-sha256; d=example.com; s=").append(selector.apply(i))
+                    .append("; h=from; bh=AAAA; b=AAAA; t=").append(i + 1).append("\r\n");
+        }
+        return mail.append("From: joe@example.com\r\n\r\nbody\r\n").toString();
+    }
+
+    @Test
+    public void signaturesSharingAKeyShouldCostOneLookup() {
+        for (FailException failure : new FailException[] {new TempFailException("SERVFAIL"), new PermFailException("no key"), null}) {
+            AtomicInteger calls = new AtomicInteger();
+            DKIMVerifier verifier = new DKIMVerifier((method, selector, token) -> {
+                calls.incrementAndGet();
+                if (failure instanceof TempFailException) {
+                    throw (TempFailException) failure;
+                } else if (failure != null) {
+                    throw (PermFailException) failure;
+                }
+                return Collections.emptyList();
+            });
+
+            assertThatThrownBy(() -> verifier.verify(new ByteArrayInputStream(
+                    signatures(32, i -> "s").getBytes(StandardCharsets.US_ASCII)))).isInstanceOf(FailException.class);
+
+            assertThat(calls.get()).isEqualTo(1);
+            assertThat(verifier.getResults()).hasSize(32).allMatch(r -> r.getResultType()
+                    == (failure instanceof TempFailException ? Result.Type.TEMPERROR : Result.Type.PERMERROR));
+            // each result is about its own signature
+            assertThat(verifier.getResults()).extracting(r -> r.getRecord().getSignatureTimestamp()).doesNotHaveDuplicates();
+        }
+    }
+
+    @Test
+    public void noKeyShouldBeLookedUpOnceTheBudgetIsSpent() {
+        AtomicInteger calls = new AtomicInteger();
+        DKIMVerifier verifier = new DKIMVerifier(new VerifierOptions.Builder()
+                .withKeyLookupBudget(Duration.ofMillis(50))
+                .withPublicKeyRecordRetriever((method, selector, token) -> {
+                    calls.incrementAndGet();
+                    try {
+                        Thread.sleep(30);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    throw new PermFailException("no key");
+                }).build());
+
+        assertThatThrownBy(() -> verifier.verify(new ByteArrayInputStream(
+                signatures(10, i -> "s" + i).getBytes(StandardCharsets.US_ASCII)))).isInstanceOf(FailException.class);
+
+        assertThat(calls.get()).isBetween(1, 2);
+        assertThat(verifier.getResults()).hasSize(10);
+        assertThat(verifier.getResults().subList(2, 10)).allMatch(r -> r.getResultType() == Result.Type.TEMPERROR);
+    }
+
+    @Test
+    public void overriddenKeyLookupShouldBeUsed() {
+        AtomicInteger calls = new AtomicInteger();
+        DKIMVerifier verifier = new DKIMVerifier(new MockPublicKeyRecordRetriever()) {
+            @Override
+            public PublicKeyRecord publicRecordLookup(SignatureRecord sign) throws PermFailException {
+                calls.incrementAndGet();
+                throw new PermFailException("refused domain", sign);
+            }
+        };
+
+        assertThatThrownBy(() -> verifier.verify(new ByteArrayInputStream(
+                signatures(2, i -> "s").getBytes(StandardCharsets.US_ASCII)))).isInstanceOf(FailException.class);
+        assertThat(calls.get()).isEqualTo(2);
     }
 }

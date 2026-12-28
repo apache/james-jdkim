@@ -38,6 +38,7 @@ import org.apache.james.jdkim.exceptions.SignatureMismatchException;
 import org.apache.james.jdkim.exceptions.TempFailException;
 import org.apache.james.jdkim.impl.BodyHasherImpl;
 import org.apache.james.jdkim.impl.CompoundBodyHasher;
+import org.apache.james.jdkim.impl.KeyLookups;
 import org.apache.james.jdkim.impl.Message;
 import org.apache.james.jdkim.tagvalue.PublicKeyRecordImpl;
 import org.apache.james.jdkim.tagvalue.SignatureRecordImpl;
@@ -78,6 +79,11 @@ public class DKIMVerifier {
      * with the number of verified messages, and concurrent calls do not see each other's.
      */
     private final ThreadLocal<List<Result>> lastResults = ThreadLocal.withInitial(Collections::emptyList);
+    /**
+     * The key lookups of the message whose signatures the thread is checking: {@link #publicRecordLookup}, which
+     * subclasses may override, has no parameter for them.
+     */
+    private final ThreadLocal<KeyLookups> messageLookups = new ThreadLocal<>();
     private final VerifierOptions options;
 
     /**
@@ -215,6 +221,12 @@ public class DKIMVerifier {
      */
     public PublicKeyRecord publicRecordLookup(SignatureRecord sign)
             throws TempFailException, PermFailException {
+        KeyLookups lookups = messageLookups.get();
+        return publicRecordLookup(sign, lookups != null ? lookups : new KeyLookups(options.getKeyLookupBudget()));
+    }
+
+    private PublicKeyRecord publicRecordLookup(SignatureRecord sign, KeyLookups lookups)
+            throws TempFailException, PermFailException {
         PublicKeyRecord key = null;
         TempFailException lastTempFailure = null;
         PermFailException lastPermFailure = null;
@@ -228,7 +240,7 @@ public class DKIMVerifier {
             String method = rlm.next();
             try {
                 PublicKeyRecordRetriever pkrr = getPublicKeyRecordRetriever();
-                List<String> records = pkrr.getRecords(method, sign.getSelector()
+                List<String> records = lookups.getRecords(pkrr, method, sign.getSelector()
                         .toString(), sign.getDToken().toString());
                 PublicKeyRecord tempKey = publicKeySelector(records);
                 // checks wether the key is applicable to the signature
@@ -309,6 +321,15 @@ public class DKIMVerifier {
     }
 
     public BodyHasher newBodyHasher(Headers messageHeaders) throws FailException {
+        messageLookups.set(new KeyLookups(options.getKeyLookupBudget()));
+        try {
+            return prepareBodyHasher(messageHeaders);
+        } finally {
+            messageLookups.remove();
+        }
+    }
+
+    private BodyHasher prepareBodyHasher(Headers messageHeaders) {
         List<String> fields = messageHeaders.getFields("DKIM-Signature");
         if (fields == null || fields.isEmpty()) {
             return null;

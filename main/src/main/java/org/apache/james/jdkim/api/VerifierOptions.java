@@ -39,6 +39,11 @@ public class VerifierOptions {
     public static final String MAX_SIGNATURE_COUNT_PROPERTY = "james.dkim.max-signature.count";
     private static final int DEFAULT_MAX_SIGNATURE_COUNT = 32;
     /**
+     * System property holding the default of {@link Builder#withKeyLookupBudget(Duration)}, in seconds.
+     */
+    public static final String KEY_LOOKUP_BUDGET_SECONDS_PROPERTY = "james.dkim.key-lookup-budget.seconds";
+    private static final long DEFAULT_KEY_LOOKUP_BUDGET_SECONDS = 30;
+    /**
      * System property holding the default of {@link Builder#withMinimumRsaKeyBits(int)}.
      */
     public static final String MIN_RSA_KEY_BITS_PROPERTY = "james.dkim.min-rsa-key-bits";
@@ -77,6 +82,7 @@ public class VerifierOptions {
 
     private final Duration clockDriftTolerance;
     private final int maxSignatures;
+    private final Duration keyLookupBudget;
     private final int minimumRsaKeyBits;
     private final int maximumRsaKeyBits;
     private final boolean rsaSha1Allowed;
@@ -89,6 +95,8 @@ public class VerifierOptions {
     public static class Builder {
         private Duration clockDriftTolerance = Duration.ofSeconds(300);
         private int maxSignatures = Integer.getInteger(MAX_SIGNATURE_COUNT_PROPERTY, DEFAULT_MAX_SIGNATURE_COUNT);
+        private Duration keyLookupBudget = Duration.ofSeconds(
+                Long.getLong(KEY_LOOKUP_BUDGET_SECONDS_PROPERTY, DEFAULT_KEY_LOOKUP_BUDGET_SECONDS));
         private int minimumRsaKeyBits = Integer.getInteger(MIN_RSA_KEY_BITS_PROPERTY, DEFAULT_MIN_RSA_KEY_BITS);
         private int maximumRsaKeyBits = Integer.getInteger(MAX_RSA_KEY_BITS_PROPERTY, DEFAULT_MAX_RSA_KEY_BITS);
         private boolean rsaSha1Allowed = "true".equalsIgnoreCase(System.getProperty(RSA_SHA1_ALLOWED_PROPERTY, "false").trim());
@@ -133,6 +141,20 @@ public class VerifierOptions {
          */
         public Builder withMaxSignatures(int maxSignatures) {
             this.maxSignatures = maxSignatures;
+            return this;
+        }
+
+        /**
+         * Sets the time the key lookups of one message may take in total. Once it is spent, the signatures whose
+         * key was not looked up yet get a TEMPERROR result. The lookup in progress is not interrupted: its own
+         * limit is the timeout of the resolver. Defaults to the
+         * {@value #KEY_LOOKUP_BUDGET_SECONDS_PROPERTY} system property, or 30 seconds.
+         *
+         * @param keyLookupBudget a strictly positive {@link Duration}
+         * @return {@link Builder}
+         */
+        public Builder withKeyLookupBudget(Duration keyLookupBudget) {
+            this.keyLookupBudget = keyLookupBudget;
             return this;
         }
 
@@ -263,6 +285,14 @@ public class VerifierOptions {
             throw new IllegalArgumentException("maxSignatures must be strictly positive");
         }
 
+        if (builder.keyLookupBudget == null) {
+            throw new IllegalArgumentException("keyLookupBudget can not be null");
+        }
+
+        if (builder.keyLookupBudget.isNegative() || builder.keyLookupBudget.isZero()) {
+            throw new IllegalArgumentException("keyLookupBudget must be strictly positive");
+        }
+
         if (builder.minimumRsaKeyBits < 0) {
             throw new IllegalArgumentException("minimumRsaKeyBits must not be negative");
         }
@@ -293,6 +323,7 @@ public class VerifierOptions {
 
         this.clockDriftTolerance = builder.clockDriftTolerance;
         this.maxSignatures = builder.maxSignatures;
+        this.keyLookupBudget = builder.keyLookupBudget;
         this.minimumRsaKeyBits = builder.minimumRsaKeyBits;
         this.maximumRsaKeyBits = builder.maximumRsaKeyBits;
         this.rsaSha1Allowed = builder.rsaSha1Allowed;
@@ -321,6 +352,15 @@ public class VerifierOptions {
      */
     public int getMaxSignatures() {
         return maxSignatures;
+    }
+
+    /**
+     * Gets the time the key lookups of one message may take in total
+     *
+     * @return {@link Duration}
+     */
+    public Duration getKeyLookupBudget() {
+        return keyLookupBudget;
     }
 
     /**
