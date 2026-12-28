@@ -101,7 +101,7 @@ public class CrlfConvertingInputStreamTest {
                 data[i] = ALPHABET[random.nextInt(3)];
             }
             byte[] crlf = mime4j(data);
-            HeaderCapturingInputStream header = new HeaderCapturingInputStream(chopped(crlf, random));
+            HeaderCapturingInputStream header = new HeaderCapturingInputStream(chopped(crlf, random), Long.MAX_VALUE);
             assertThat(readAll(header, random)).isEqualTo(crlf);
             assertThat(header.getHeader()).as("input %s", Arrays.toString(crlf)).isEqualTo(headerBlock(crlf));
         }

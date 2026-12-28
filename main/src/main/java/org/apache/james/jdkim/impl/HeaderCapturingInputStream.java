@@ -19,6 +19,9 @@
 
 package org.apache.james.jdkim.impl;
 
+import org.apache.james.mime4j.MimeIOException;
+import org.apache.james.mime4j.io.MaxHeaderLengthLimitException;
+
 import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -39,9 +42,14 @@ class HeaderCapturingInputStream extends FilterInputStream {
     // number of bytes of the "\r\n\r\n" terminator seen so far
     private int matched = 2;
     private boolean complete;
+    private final long maxLength;
 
-    HeaderCapturingInputStream(InputStream in) {
+    /**
+     * @param maxLength the length over which the header block is refused with a {@link MimeIOException}
+     */
+    HeaderCapturingInputStream(InputStream in, long maxLength) {
         super(in);
+        this.maxLength = maxLength;
     }
 
     @Override
@@ -75,10 +83,11 @@ class HeaderCapturingInputStream extends FilterInputStream {
         return false;
     }
 
-    private void capture(byte b) {
+    private void capture(byte b) throws IOException {
         if (complete) {
             return;
         }
+        checkLength(1);
         header.write(b);
         match(b);
     }
@@ -86,14 +95,22 @@ class HeaderCapturingInputStream extends FilterInputStream {
     /**
      * Captures b[off, off + len) up to the end of the header block, with a single write.
      */
-    private void capture(byte[] b, int off, int len) {
+    private void capture(byte[] b, int off, int len) throws IOException {
         int end = off + len;
         int i = off;
         while (i < end && !complete) {
             match(b[i]);
             i++;
         }
+        checkLength(i - off);
         header.write(b, off, i - off);
+    }
+
+    private void checkLength(int more) throws IOException {
+        if (header.size() + (long) more > maxLength) {
+            throw new MimeIOException(new MaxHeaderLengthLimitException(
+                    "Maximum total header length limit (" + maxLength + ") exceeded"));
+        }
     }
 
     private void match(byte b) {

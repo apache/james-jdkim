@@ -57,7 +57,7 @@ public class Message implements Headers {
 
         // mime4j drops the fields whose name it cannot parse and normalizes the
         // others: the fields are taken from the raw header bytes instead.
-        HeaderCapturingInputStream header = new HeaderCapturingInputStream(new CrlfConvertingInputStream(is));
+        HeaderCapturingInputStream header = new HeaderCapturingInputStream(new CrlfConvertingInputStream(is), MAX_HEADER_BLOCK_LENGTH);
         try {
             this.message = mb.parseMessage(header);
         } catch (MimeIOException e) {
@@ -83,6 +83,20 @@ public class Message implements Headers {
             .setMaxHeaderCount(MimeConfig.PERMISSIVE.getMaxTotalHeaderCount())
             .setMaxHeaderLen((int) Math.min(Integer.MAX_VALUE, MimeConfig.PERMISSIVE.getMaxTotalHeaderLen()))
             .build();
+
+    /**
+     * The longest header block those two limits allow: mime4j counts neither the line end of each field nor
+     * the final empty line. It does not count at all the fields it skips as malformed, so its limits do not
+     * bound the captured bytes.
+     */
+    private static final long MAX_HEADER_BLOCK_LENGTH = maxHeaderBlockLength(CONFIG);
+
+    private static long maxHeaderBlockLength(MimeConfig config) {
+        if (config.getMaxTotalHeaderLen() <= 0 || config.getMaxTotalHeaderCount() <= 0) {
+            return Long.MAX_VALUE;
+        }
+        return config.getMaxTotalHeaderLen() + 2L * config.getMaxTotalHeaderCount() + 2;
+    }
 
     /**
      * A builder per message, created directly: MessageServiceFactory#newInstance looks its implementation up

@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
 import org.apache.james.jdkim.DKIMSigner;
@@ -164,5 +165,35 @@ public class MessageLimitsTest {
         assertThatThrownBy(() -> new Message(stream(longTo(100000))))
                 .isInstanceOf(MimeException.class)
                 .hasMessageContaining("limit");
+    }
+
+    /**
+     * Repeats a line forever, and counts the octets read.
+     */
+    private static class EndlessLines extends InputStream {
+        private final byte[] line;
+        private long read;
+
+        private EndlessLines(String line) {
+            this.line = line.getBytes(StandardCharsets.US_ASCII);
+        }
+
+        @Override
+        public int read() {
+            return line[(int) (read++ % line.length)];
+        }
+    }
+
+    @Test(timeout = 10_000)
+    public void headerLinesThatAreNotFieldsShouldCountInTheHeaderLimit() {
+        for (String line : new String[] {"no colon here\r\n", "(c) name: v\r\n"}) {
+            EndlessLines endless = new EndlessLines(line);
+
+            assertThatThrownBy(() -> new Message(endless))
+                    .as(line)
+                    .isInstanceOf(MimeException.class)
+                    .hasMessageContaining("limit");
+            assertThat(endless.read).isLessThan(1_200_000);
+        }
     }
 }
