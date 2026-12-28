@@ -22,7 +22,9 @@ package org.apache.james.jdkim;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.SignatureException;
 import java.util.Random;
 
 import org.junit.Test;
@@ -41,7 +43,13 @@ public class RelaxedHeaderCanonicalizationTest {
     }
 
     private static String canonical(String fv) {
-        return new String(DKIMCommon.relaxedValue(fv), StandardCharsets.ISO_8859_1);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try {
+            DKIMCommon.relaxedValue(fv, out::write);
+        } catch (SignatureException e) {
+            throw new IllegalStateException(e);
+        }
+        return new String(out.toByteArray(), StandardCharsets.ISO_8859_1);
     }
 
     @Test
@@ -69,7 +77,7 @@ public class RelaxedHeaderCanonicalizationTest {
     @Test
     public void shouldRejectCharsAboveU00ff() {
         String fv = "a: x" + (char) 0x100;
-        assertThatThrownBy(() -> DKIMCommon.relaxedValue(fv))
+        assertThatThrownBy(() -> canonical(fv))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("above U+00FF");
     }
@@ -86,6 +94,30 @@ public class RelaxedHeaderCanonicalizationTest {
             }
             String fv = "x:" + sb;
             assertThat(canonical(fv)).as("field [%s]", fv).isEqualTo(reference(fv));
+        }
+    }
+
+    @Test
+    public void shouldMatchTheRegexImplementationOnValuesLongerThanTheBuffer() {
+        char[] alphabet = {' ', '\t', 'a', 'b', 'c', (char) 0xe9};
+        Random random = new Random(3676);
+        for (int length = 4080; length < 4120; length++) {
+            for (int run = 0; run < 20; run++) {
+                // one block or several, with folds and WSP runs on their boundaries
+                StringBuilder sb = new StringBuilder();
+                while (sb.length() < length * (1 + run % 3)) {
+                    sb.append(random.nextInt(8) == 0 ? "\r\n " : String.valueOf(alphabet[random.nextInt(alphabet.length)]));
+                }
+                String fv = "x:" + sb;
+                assertThat(canonical(fv)).isEqualTo(reference(fv));
+            }
+        }
+        StringBuilder incompressible = new StringBuilder();
+        for (int length = 1; length < 9000; length++) {
+            incompressible.append((char) ('a' + length % 26));
+            if (length > 4000 && length < 4200 || length > 8100) {
+                assertThat(canonical("x:" + incompressible)).isEqualTo(incompressible.toString());
+            }
         }
     }
 }
