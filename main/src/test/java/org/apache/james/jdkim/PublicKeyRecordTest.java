@@ -31,6 +31,7 @@ import org.apache.james.jdkim.tagvalue.TagValue;
 import org.junit.Assert;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import org.junit.Test;
@@ -449,5 +450,18 @@ public class PublicKeyRecordTest {
         PublicKeyRecord pkr = new PublicKeyRecordImpl("k=rsa; g=" + g + "; p=XXX");
         assertThatThrownBy(pkr::getGranularityPattern)
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    public void anyHashMethodShouldBeRecognizedWhateverTheCharSequence() {
+        PublicKeyRecordImpl record = new PublicKeyRecordImpl("v=DKIM1; p=AAAA") {
+            @Override
+            protected CharSequence getValue(String key) {
+                return new StringBuilder(super.getValue(key));
+            }
+        };
+
+        assertNull(record.getAcceptableHashMethods());
+        assertTrue(record.isHashMethodSupported("sha256"));
     }
 }

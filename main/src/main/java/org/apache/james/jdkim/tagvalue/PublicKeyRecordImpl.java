@@ -155,7 +155,7 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
         boolean strict = isStrictValidation();
         ParsedValue<List<CharSequence>> cached = hashMethods;
         if (cached == null || !cached.isFor(source, strict)) {
-            cached = new ParsedValue<>(source, strict, ANY.equals(source) ? null
+            cached = new ParsedValue<>(source, strict, ANY.contentEquals(source) ? null
                     : unmodifiable(stringToColonSeparatedList(source.toString(), hyphenatedWordPattern)));
             hashMethods = cached;
         }
