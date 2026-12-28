@@ -207,4 +207,26 @@ public class SignatureRecordTemplateTest {
         // an empty t= is filled in when signing
         new SignatureRecordTemplate("v=1; a=rsa-sha256; d=example.com; s=s; h=from; t=; x=" + (now + 1000));
     }
+
+    @Test
+    public void emptyTimestampShouldBeNoTimestampUntilTheSignerFillsItIn() {
+        SignatureRecordTemplate record = new SignatureRecordTemplate("v=1; a=rsa-sha256; d=example.com; s=s; h=from; t=;");
+
+        assertThat(record.getSignatureTimestamp()).isNull();
+
+        record.setBodyHash(new byte[32]);
+        assertThat(record.getSignatureTimestamp()).isNotNull();
+    }
+
+    @Test
+    public void timestampsTooLongForALongShouldBeSyntaxErrors() {
+        String digits = "99999999999999999999";
+        for (String tag : new String[] {"t=" + digits, "x=" + digits, "t=1; x=" + digits, "t=" + digits + "; x=" + digits}) {
+            String record = "v=1; a=rsa-sha256; d=example.com; s=s; h=from; bh=AAAA; b=AAAA; " + tag;
+            assertThatThrownBy(() -> new SignatureRecordTemplate(record)).as(tag)
+                    .isInstanceOf(IllegalStateException.class).hasMessageStartingWith("Invalid ");
+            assertThatThrownBy(() -> new SignatureRecordImpl(record)).as(tag)
+                    .isInstanceOf(IllegalStateException.class).hasMessageStartingWith("Invalid ");
+        }
+    }
 }

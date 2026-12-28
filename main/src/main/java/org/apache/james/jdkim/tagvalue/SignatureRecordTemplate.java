@@ -271,7 +271,8 @@ public class SignatureRecordTemplate extends TagValue implements SignatureRecord
 
     public Long getSignatureTimestamp() {
         CharSequence cs = getValue("t");
-        if (cs == null) return null;
+        // an empty t= asks the signer to fill in the signing time: there is none yet
+        if (cs == null || cs.length() == 0) return null;
         return Long.parseLong(cs.toString());
     }
 
