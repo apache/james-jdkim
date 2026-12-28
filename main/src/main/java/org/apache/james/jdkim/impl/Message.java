@@ -54,7 +54,7 @@ public class Message implements Headers {
     public Message(InputStream is) throws IOException, MimeException {
         HeaderBlock header = HeaderBlock.read(new CrlfConvertingInputStream(is), MAX_HEADER_BLOCK_LENGTH);
 
-        List<String> all = splitFields(new String(header.buffer(), 0, header.length(), StandardCharsets.ISO_8859_1));
+        List<String> all = splitFields(header.buffer(), header.length());
         checkHeaderLimits(all);
         Map<String, List<String>> byName = new HashMap<>();
         for (String field : all) {
@@ -101,37 +101,33 @@ public class Message implements Headers {
      *                       continuation: DKIM cannot vouch for a header block
      *                       it does not see whole.
      */
-    private static List<String> splitFields(String header) throws MimeException {
+    private static List<String> splitFields(byte[] header, int length) throws MimeException {
         List<String> all = new ArrayList<>();
-        StringBuilder current = null;
         int start = 0;
-        while (start < header.length()) {
-            int end = header.indexOf("\r\n", start);
-            if (end == -1) {
-                end = header.length();
+        // an empty line ends the header block
+        while (start < length && !isCrlf(header, start, length)) {
+            int end = start;
+            while (end < length && !(isCrlf(header, end, length) && !isWsp(header, end + 2, length))) {
+                end++;
             }
-            String line = header.substring(start, end);
+            String field = new String(header, start, end - start, StandardCharsets.ISO_8859_1);
+            checkField(field);
+            all.add(field);
             start = end + 2;
-            if (line.isEmpty()) {
-                // end of the header block
-                break;
-            }
-            if (current != null && (line.charAt(0) == ' ' || line.charAt(0) == '\t')) {
-                current.append("\r\n").append(line);
-                continue;
-            }
-            addField(all, current);
-            current = new StringBuilder(line);
         }
-        addField(all, current);
         return all;
     }
 
-    private static void addField(List<String> all, StringBuilder field) throws MimeException {
-        if (field == null) {
-            return;
-        }
-        int colon = field.indexOf(":");
+    private static boolean isCrlf(byte[] header, int i, int length) {
+        return header[i] == '\r' && i + 1 < length && header[i + 1] == '\n';
+    }
+
+    private static boolean isWsp(byte[] header, int i, int length) {
+        return i < length && (header[i] == ' ' || header[i] == '\t');
+    }
+
+    private static void checkField(String field) throws MimeException {
+        int colon = field.indexOf(':');
         if (colon == -1 || field.charAt(0) == ' ' || field.charAt(0) == '\t') {
             throw new MimeException("Malformed header field: " + field);
         }
@@ -140,7 +136,6 @@ public class Message implements Headers {
             // readers that unfold before they look for the name would see another name than rawName does
             throw new MimeException("Malformed header field, folded before its colon: " + field);
         }
-        all.add(field.toString());
     }
 
     /**
