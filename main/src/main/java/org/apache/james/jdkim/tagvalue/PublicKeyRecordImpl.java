@@ -87,7 +87,7 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
                     "Unknown version for v= (expected DKIM1): " + getValue("v"));
         if ("".equals(getValue("p")))
             throw new IllegalStateException("Revoked key. 'p=' in record");
-        if (isStrictValidation()) {
+        if (strict) {
             // a malformed list is a key syntax error (RFC 6376 section 6.1.2)
             getServiceTypes();
             getAcceptableHashMethods();
@@ -103,16 +103,15 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
      */
     public List<CharSequence> getServiceTypes() {
         CharSequence source = getValue("s");
-        boolean strict = isStrictValidation();
         ParsedValue<List<CharSequence>> cached = serviceTypes;
         if (cached == null || !cached.isFor(source, strict)) {
-            cached = new ParsedValue<>(source, strict, unmodifiable(parseServiceTypes(source.toString(), strict)));
+            cached = new ParsedValue<>(source, strict, unmodifiable(parseServiceTypes(source.toString())));
             serviceTypes = cached;
         }
         return cached.get();
     }
 
-    private List<CharSequence> parseServiceTypes(String s, boolean strict) {
+    private List<CharSequence> parseServiceTypes(String s) {
         if (strict) {
             return stringToColonSeparatedList(s, serviceTypePattern);
         }
@@ -152,7 +151,6 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
      */
     public List<CharSequence> getAcceptableHashMethods() {
         CharSequence source = getValue("h");
-        boolean strict = isStrictValidation();
         ParsedValue<List<CharSequence>> cached = hashMethods;
         if (cached == null || !cached.isFor(source, strict)) {
             cached = new ParsedValue<>(source, strict, ANY.contentEquals(source) ? null
@@ -167,7 +165,6 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
      */
     public List<CharSequence> getAcceptableKeyTypes() {
         CharSequence source = getValue("k");
-        boolean strict = isStrictValidation();
         ParsedValue<List<CharSequence>> cached = keyTypes;
         if (cached == null || !cached.isFor(source, strict)) {
             cached = new ParsedValue<>(source, strict,
@@ -260,16 +257,15 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
 
     public List<CharSequence> getFlags() {
         CharSequence source = getValue("t");
-        boolean strict = isStrictValidation();
         ParsedValue<List<CharSequence>> cached = flags;
         if (cached == null || !cached.isFor(source, strict)) {
-            cached = new ParsedValue<>(source, strict, unmodifiable(parseFlags(source.toString(), strict)));
+            cached = new ParsedValue<>(source, strict, unmodifiable(parseFlags(source.toString())));
             flags = cached;
         }
         return cached.get();
     }
 
-    private List<CharSequence> parseFlags(String flags, boolean strict) {
+    private List<CharSequence> parseFlags(String flags) {
         if (strict && containsTag("t")) {
             // SPEC: key-t-tag-flag *( [FWS] ":" [FWS] key-t-tag-flag ), each a hyphenated-word
             return stringToColonSeparatedList(flags, hyphenatedWordPattern);

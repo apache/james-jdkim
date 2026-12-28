@@ -46,7 +46,8 @@ public class TagValue {
     public static final String STRICT_VALIDATION_PROPERTY = "james.jdkim.strict.validation";
 
     /**
-     * @return whether the strict syntax checks are enabled, see {@link #STRICT_VALIDATION_PROPERTY}
+     * @return whether the strict syntax checks are enabled, see {@link #STRICT_VALIDATION_PROPERTY}. A record
+     * reads it once, when it is created.
      */
     public static boolean isStrictValidation() {
         return !"false".equalsIgnoreCase(System.getProperty(STRICT_VALIDATION_PROPERTY, "true").trim());
@@ -60,6 +61,10 @@ public class TagValue {
     // we may use a TreeMap because we may need to know original order.
     private final Map<String, CharSequence> tagValues;
 
+    /**
+     * {@link #isStrictValidation()} when this record was created
+     */
+    protected final boolean strict;
     protected final Set<String> mandatoryTags = new HashSet<>();
     protected final Map<String, CharSequence> defaults = new HashMap<>();
     private String stringRepresentation = null;
@@ -129,6 +134,7 @@ public class TagValue {
     }
 
     public TagValue(String data) {
+        strict = isStrictValidation();
         tagValues = newTagValue();
         init();
         parse(data);
@@ -174,7 +180,7 @@ public class TagValue {
                         + data);
             }
 
-            if (isStrictValidation()) {
+            if (strict) {
                 // SPEC: tag-spec = [FWS] tag-name [FWS] "=" [FWS] tag-value [FWS]: trimFWS removes any number of folds
                 checkSingleFWSAround(data, i, equal);
                 checkSingleFWSAround(data, equal + 1, next);
@@ -432,7 +438,7 @@ public class TagValue {
         List<CharSequence> headers = new ArrayList<>();
         // SPEC: entry *( [FWS] ":" [FWS] entry ): neither an empty list nor a trailing ":"
         String trimmed = h.trim();
-        if (isStrictValidation() && (trimmed.isEmpty() || trimmed.charAt(trimmed.length() - 1) == ':')) {
+        if (strict && (trimmed.isEmpty() || trimmed.charAt(trimmed.length() - 1) == ':')) {
             throw new IllegalStateException("Syntax error in list: empty entry in [" + h + "]");
         }
         for (int i = 0; i < h.length(); i++) {

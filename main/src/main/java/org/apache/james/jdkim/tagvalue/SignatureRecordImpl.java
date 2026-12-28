@@ -80,8 +80,8 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
      *
      * @throws IllegalStateException if they do not
      */
-    static void checkSdidAndSelector(CharSequence d, CharSequence selector) {
-        Pattern label = isStrictValidation() ? SUB_DOMAIN : LENIENT_LABEL;
+    static void checkSdidAndSelector(CharSequence d, CharSequence selector, boolean strict) {
+        Pattern label = strict ? SUB_DOMAIN : LENIENT_LABEL;
         checkDomainName("d=", d.toString(), 2, label);
         checkDomainName("s=", selector.toString(), 1, label);
         int queryNameLength = selector.length() + "._domainkey.".length() + d.length();
@@ -130,8 +130,8 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
      *
      * @throws IllegalStateException if it is not
      */
-    static void checkIdentity(CharSequence identity) {
-        if (!isStrictValidation()) {
+    static void checkIdentity(CharSequence identity, boolean strict) {
+        if (!strict) {
             return;
         }
         String value = identity.toString();
@@ -168,8 +168,8 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
      *
      * @throws IllegalStateException if it is not
      */
-    static void checkCopiedHeaderFields(CharSequence z) {
-        if (!isStrictValidation()) {
+    static void checkCopiedHeaderFields(CharSequence z, boolean strict) {
+        if (!strict) {
             return;
         }
         for (String copy : z.toString().split("\\|", -1)) {
@@ -273,10 +273,10 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
             throw new IllegalStateException("Tag h= cannot be empty.");
 
         checkAlgorithm(getValue("a"));
-        checkSdidAndSelector(getValue("d"), getValue("s"));
+        checkSdidAndSelector(getValue("d"), getValue("s"), strict);
         getRecordLookupMethods();
         if (getValue("z") != null) {
-            checkCopiedHeaderFields(getValue("z"));
+            checkCopiedHeaderFields(getValue("z"), strict);
         }
 
         CharSequence identity;
@@ -301,7 +301,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
                 && Long.parseLong(getValue("x").toString()) <= Long.parseLong(getValue("t").toString()))
             throw new IllegalStateException("Signature expiration (x=) must be greater than its timestamp (t=)");
 
-        checkIdentity(identity);
+        checkIdentity(identity, strict);
 
         // when "x=" exists and signature expired then return PERMFAIL
         // (signature expired)
@@ -382,7 +382,6 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
     public List<CharSequence> getHeaders() {
         // the verifier asks for h= several times per signature: it is parsed once
         CharSequence h = getValue("h");
-        boolean strict = isStrictValidation();
         ParsedValue<List<CharSequence>> cached = parsedHeaders;
         if (cached == null || !cached.isFor(h, strict)) {
             cached = new ParsedValue<>(h, strict,
@@ -534,7 +533,6 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
 
     public List<CharSequence> getRecordLookupMethods() {
         String flags = getValue("q").toString();
-        boolean strict = isStrictValidation();
         // -1 keeps the trailing empty entries, to reject them
         String[] flagsStrings = flags.split(":", strict ? -1 : 0);
         List<CharSequence> res = new LinkedList<>();

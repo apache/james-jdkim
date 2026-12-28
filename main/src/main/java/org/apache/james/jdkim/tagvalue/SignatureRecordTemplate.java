@@ -71,10 +71,10 @@ public class SignatureRecordTemplate extends TagValue implements SignatureRecord
         if (getValue("a") != null) {
             SignatureRecordImpl.checkAlgorithm(getValue("a"));
         }
-        SignatureRecordImpl.checkSdidAndSelector(getValue("d"), getValue("s"));
+        SignatureRecordImpl.checkSdidAndSelector(getValue("d"), getValue("s"), strict);
         getRecordLookupMethods();
         if (getValue("z") != null) {
-            SignatureRecordImpl.checkCopiedHeaderFields(getValue("z"));
+            SignatureRecordImpl.checkCopiedHeaderFields(getValue("z"), strict);
         }
         // TODO: what about v=0.5 and no v= at all?
         // do specs allow parsing? what should we check?
@@ -108,7 +108,7 @@ public class SignatureRecordTemplate extends TagValue implements SignatureRecord
                 && Long.parseLong(getValue("x").toString()) <= Long.parseLong(getValue("t").toString()))
             throw new IllegalStateException("Signature expiration (x=) must be greater than its timestamp (t=)");
 
-        SignatureRecordImpl.checkIdentity(identity);
+        SignatureRecordImpl.checkIdentity(identity, strict);
 
         // when "x=" exists and signature expired then return PERMFAIL
         // (signature expired)
@@ -298,7 +298,6 @@ public class SignatureRecordTemplate extends TagValue implements SignatureRecord
 
     public List<CharSequence> getRecordLookupMethods() {
         String flags = getValue("q").toString();
-        boolean strict = isStrictValidation();
         // -1 keeps the trailing empty entries, to reject them
         String[] flagsStrings = flags.split(":", strict ? -1 : 0);
         List<CharSequence> res = new LinkedList<>();
