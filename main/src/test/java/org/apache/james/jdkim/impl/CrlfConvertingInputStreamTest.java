@@ -93,7 +93,7 @@ public class CrlfConvertingInputStreamTest {
     }
 
     @Test
-    public void shouldCaptureTheHeaderWhateverTheBlocks() throws IOException {
+    public void shouldSplitTheHeaderFromTheBodyWhateverTheBlocks() throws Exception {
         Random random = new Random(6376);
         for (int run = 0; run < 50000; run++) {
             byte[] data = new byte[random.nextInt(40)];
@@ -101,9 +101,11 @@ public class CrlfConvertingInputStreamTest {
                 data[i] = ALPHABET[random.nextInt(3)];
             }
             byte[] crlf = mime4j(data);
-            HeaderCapturingInputStream header = new HeaderCapturingInputStream(chopped(crlf, random), Long.MAX_VALUE);
-            assertThat(readAll(header, random)).isEqualTo(crlf);
-            assertThat(header.getHeader()).as("input %s", Arrays.toString(crlf)).isEqualTo(headerBlock(crlf));
+            byte[] expected = headerBlock(crlf);
+            HeaderBlock header = HeaderBlock.read(chopped(crlf, random), Long.MAX_VALUE);
+            assertThat(Arrays.copyOf(header.buffer(), header.length())).as("input %s", Arrays.toString(crlf)).isEqualTo(expected);
+            assertThat(readAll(header.body(), random)).as("input %s", Arrays.toString(crlf))
+                    .isEqualTo(Arrays.copyOfRange(crlf, expected.length, crlf.length));
         }
     }
 

@@ -293,13 +293,18 @@ signature, an unsupported algorithm -- are always applied.
 
 === Message parsing limits
 
-`sign(InputStream)` and `verify(InputStream)` parse the message with mime4j's
-`MimeConfig.PERMISSIVE` profile, without its per-field limits: RFC 5322 sets no
-limit on the length of a folded field, and a `To:` listing a few thousand
-recipients is longer than 64 KB. What remains (16384 header fields and 1 MB for
-the whole header, no line limit, 100 MB of content) is well above what real
-mail uses. A message exceeding these limits is a permanent error
-(`PermFailException`), not an I/O error.
+`sign(InputStream)` and `verify(InputStream)` keep the header of the message in
+memory, within the limits of mime4j's `MimeConfig.PERMISSIVE` profile on the
+whole header: 16384 fields and 1 MB, well above what real mail uses. There is no
+limit on a single field: RFC 5322 sets none on the length of a folded field, and
+a `To:` listing a few thousand recipients is longer than 64 KB. A message
+exceeding these limits is a permanent error (`PermFailException`), not an I/O
+error.
+
+The body is hashed as it is read, without being kept in memory, and its size is
+not limited: bound the size of the messages before handing them to jDKIM.
+`verify(InputStream)` looks the keys up after the header and before the body:
+buffer a remote stream that could time out meanwhile.
 
 == Applying several signatures
 

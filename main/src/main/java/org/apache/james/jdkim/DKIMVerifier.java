@@ -237,7 +237,8 @@ public class DKIMVerifier {
 
     /**
      * Verifies all of the DKIM-Signature records declared in the supplied input
-     * stream
+     * stream. The keys are looked up between the header and the body: the stream
+     * has to stay readable meanwhile.
      *
      * @param is inputStream
      * @return a list of verified signature records.
@@ -260,12 +261,25 @@ public class DKIMVerifier {
                         + e1.getMessage(), e1);
             }
             try {
-                return verify(message, message.getBodyInputStream());
+                InputStream body = message.getBodyInputStream();
+                List<SignatureRecord> verified = verify(message, body);
+                if (verified == null) {
+                    // no signature: the stream is read to its end all the same, its source may rely on it
+                    drain(body);
+                }
+                return verified;
             } finally {
                 message.dispose();
             }
         } finally {
             is.close();
+        }
+    }
+
+    private static void drain(InputStream in) throws IOException {
+        byte[] buffer = new byte[2048];
+        while (in.read(buffer) > 0) {
+            // discarded
         }
     }
 

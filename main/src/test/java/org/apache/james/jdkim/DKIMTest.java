@@ -989,4 +989,13 @@ public class DKIMTest {
                     .hasMessageContaining("folded before its colon");
         }
     }
+
+    @Test
+    public void messageWithoutSignatureShouldBeReadToItsEnd() throws Exception {
+        ByteArrayInputStream in = new ByteArrayInputStream(
+                ("From: joe@messiah.edu\r\n\r\n" + String.join("", Collections.nCopies(20000, "body\r\n"))).getBytes(StandardCharsets.US_ASCII));
+
+        assertThat(verifier.verify(in)).isNull();
+        assertThat(in.available()).isZero();
+    }
 }
