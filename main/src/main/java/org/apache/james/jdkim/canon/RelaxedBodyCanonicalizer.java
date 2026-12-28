@@ -29,12 +29,19 @@ import java.io.OutputStream;
  */
 public class RelaxedBodyCanonicalizer extends FilterOutputStream {
 
+    // the "out" of this filter
+    private final SimpleBodyCanonicalizer simple;
     private boolean pendingSpaces;
     // a CR was read: WSP before it is dropped only if it ends the line
     private boolean pendingCR;
 
     public RelaxedBodyCanonicalizer(OutputStream out) {
-        super(new SimpleBodyCanonicalizer(out, true));
+        this(new SimpleBodyCanonicalizer(out, true));
+    }
+
+    private RelaxedBodyCanonicalizer(SimpleBodyCanonicalizer simple) {
+        super(simple);
+        this.simple = simple;
         pendingSpaces = false;
     }
 
@@ -42,32 +49,55 @@ public class RelaxedBodyCanonicalizer extends FilterOutputStream {
         int end = off + len;
         int k = off;
         while (k < end) {
-            if (pendingSpaces || pendingCR) {
-                write(buffer[k]);
-                k++;
-                continue;
-            }
-            // nothing is pending: copy everything up to the next WSP or CR as is. A single SP followed by
-            // an octet that is neither WSP nor CR is canonical already, so it is copied with the rest.
-            int next = k;
-            while (next < end) {
-                byte c = buffer[next];
-                if (c == ' ' && next + 1 < end && isOrdinary(buffer[next + 1])) {
-                    next += 2;
-                } else if (isOrdinary(c)) {
-                    next++;
+            byte c = buffer[k];
+            if (pendingCR) {
+                if (c == '\n') {
+                    endLine();
                 } else {
-                    break;
+                    write(c);
                 }
-            }
-            if (next == k) {
-                write(buffer[k]);
                 k++;
+            } else if (c == '\r') {
+                pendingCR = true;
+                k++;
+            } else if (isWsp(c)) {
+                // a run of WSP is a single SP, or nothing at the end of a line
+                pendingSpaces = true;
+                do {
+                    k++;
+                } while (k < end && isWsp(buffer[k]));
             } else {
-                out.write(buffer, k, next - k);
+                // copy everything up to the next CR or WSP as is. A single SP followed by an octet that is neither
+                // WSP nor CR is canonical already, so it is copied with the rest.
+                int next = k + 1;
+                while (next < end) {
+                    byte n = buffer[next];
+                    if (n == ' ' && next + 1 < end && isOrdinary(buffer[next + 1])) {
+                        next += 2;
+                    } else if (isOrdinary(n)) {
+                        next++;
+                    } else {
+                        break;
+                    }
+                }
+                flushSpaces();
+                simple.writeWithoutCR(buffer, k, next - k);
                 k = next;
             }
         }
+    }
+
+    private static boolean isWsp(byte b) {
+        return b == ' ' || b == '\t';
+    }
+
+    /**
+     * The LF after the pending CR was read: whitespace at the end of a line is ignored.
+     */
+    private void endLine() throws IOException {
+        pendingCR = false;
+        pendingSpaces = false;
+        simple.writeCRLF();
     }
 
     private static boolean isOrdinary(byte b) {
@@ -78,14 +108,11 @@ public class RelaxedBodyCanonicalizer extends FilterOutputStream {
         // OutputStream#write(int): the 24 high-order bits are ignored
         b &= 0xFF;
         if (pendingCR) {
-            pendingCR = false;
             if (b == '\n') {
-                // whitespace at the end of a line is ignored
-                pendingSpaces = false;
-                out.write('\r');
-                out.write('\n');
+                endLine();
                 return;
             }
+            pendingCR = false;
             // a lone CR does not end the line
             flushSpaces();
             out.write('\r');

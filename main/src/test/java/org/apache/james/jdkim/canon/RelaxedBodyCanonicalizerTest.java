@@ -22,7 +22,10 @@ package org.apache.james.jdkim.canon;
 import java.io.OutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.Random;
 
 public class RelaxedBodyCanonicalizerTest extends AbstractOutputStreamTestCase {
 
@@ -100,5 +103,39 @@ public class RelaxedBodyCanonicalizerTest extends AbstractOutputStreamTestCase {
         }
         os.close();
         assertArrayEquals("a b\r\n".getBytes(), bos.toByteArray());
+    }
+
+    /**
+     * The definition of RFC 6376 section 3.4.4, on the whole body.
+     */
+    private static String reference(String body) {
+        String res = body.replaceAll("[ \t]+", " ").replaceAll(" \r\n", "\r\n").replaceAll("(\r\n)+\\z", "");
+        return res.isEmpty() ? "" : res + "\r\n";
+    }
+
+    public void testRandomBodiesWhateverTheChunks() throws IOException {
+        char[] alphabet = {' ', ' ', '\t', '\r', '\n', 'a', 'b'};
+        Random random = new Random(6376);
+        for (int run = 0; run < 100000; run++) {
+            StringBuilder sb = new StringBuilder();
+            int length = random.nextInt(16);
+            for (int i = 0; i < length; i++) {
+                sb.append(random.nextInt(4) == 0 ? "\r\n" : String.valueOf(alphabet[random.nextInt(alphabet.length)]));
+            }
+            byte[] body = sb.toString().getBytes(StandardCharsets.US_ASCII);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            OutputStream os = newInstance(bos);
+            for (int off = 0; off < body.length; ) {
+                int len = Math.min(body.length - off, 1 + random.nextInt(body.length));
+                if (len == 1 && random.nextBoolean()) {
+                    os.write(body[off]);
+                } else {
+                    os.write(body, off, len);
+                }
+                off += len;
+            }
+            os.close();
+            assertEquals(Arrays.toString(body), reference(sb.toString()), new String(bos.toByteArray(), StandardCharsets.US_ASCII));
+        }
     }
 }
