@@ -464,4 +464,14 @@ public class PublicKeyRecordTest {
         assertNull(record.getAcceptableHashMethods());
         assertTrue(record.isHashMethodSupported("sha256"));
     }
+
+    @Test
+    public void malformedGranularityShouldBeRefusedByTheMatchAsByThePattern() {
+        for (String g : new String[] {"a*b*", "a@b", "**"}) {
+            PublicKeyRecord record = new PublicKeyRecordImpl("v=DKIM1; g=" + g + "; p=AAAA");
+
+            assertThatThrownBy(() -> record.isGranularityMatching("ab")).as(g).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(record::getGranularityPattern).as(g).isInstanceOf(IllegalStateException.class);
+        }
+    }
 }

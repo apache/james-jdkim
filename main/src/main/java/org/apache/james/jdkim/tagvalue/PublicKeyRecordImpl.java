@@ -187,9 +187,8 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
      */
     @Override
     public boolean isGranularityMatching(CharSequence localPart) {
-        // validates g= as the pattern does, and caches it
-        getGranularityPattern();
         String g = getValue("g").toString();
+        checkGranularity(g);
         if (g.isEmpty()) {
             // SPEC: An empty "g=" value never matches any addresses.
             return false;
@@ -220,13 +219,22 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
         return true;
     }
 
-    private static Pattern parseGranularity(String g) {
-        int pStar = g.indexOf('*');
-        if (VALIDATION) {
-            if (!isGranularity(g))
-                throw new IllegalStateException("Syntax error in granularity: "
-                        + g);
+    /**
+     * @throws IllegalStateException if g is not a run of atext with at most one wildcard
+     */
+    private static void checkGranularity(String g) {
+        if (VALIDATION && !isGranularity(g)) {
+            throw new IllegalStateException("Syntax error in granularity: " + g);
         }
+        int star = g.indexOf('*');
+        if (star != -1 && g.indexOf('*', star + 1) != -1) {
+            throw new IllegalStateException("Invalid granularity using more than one wildcard: " + g);
+        }
+    }
+
+    private static Pattern parseGranularity(String g) {
+        checkGranularity(g);
+        int pStar = g.indexOf('*');
         if (g.isEmpty()) {
             // TODO this works but smells too much as an hack.
             // in case of "g=" with nothing specified then we return a pattern
@@ -234,10 +242,6 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
             // SPEC: An empty "g=" value never matches any addresses.
             return Pattern.compile("@");
         } else if (pStar != -1) {
-            if (g.indexOf('*', pStar + 1) != -1)
-                throw new IllegalStateException(
-                        "Invalid granularity using more than one wildcard: "
-                                + g);
             // DOTALL: the wildcard matches any local part, line terminators included
             String pattern = "^" + Pattern.quote(g.substring(0, pStar))
                     + ".*" + Pattern.quote(g.substring(pStar + 1)) + "$";
