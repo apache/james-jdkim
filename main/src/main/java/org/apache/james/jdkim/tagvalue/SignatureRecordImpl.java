@@ -66,10 +66,6 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         return hashMethod;
     }
 
-    // SPEC: sub-domain = Let-dig [Ldh-str] (RFC 5321), at most 63 octets (RFC 1035)
-    private static final Pattern SUB_DOMAIN = Pattern.compile("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?");
-    // Without strict validation: a DNS label that may also hold "_", as some published selectors do
-    private static final Pattern LENIENT_LABEL = Pattern.compile("[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?");
     private static final int MAX_DOMAIN_NAME_LENGTH = 253;
 
     /**
@@ -81,9 +77,8 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
      * @throws IllegalStateException if they do not
      */
     static void checkSdidAndSelector(CharSequence d, CharSequence selector, boolean strict) {
-        Pattern label = strict ? SUB_DOMAIN : LENIENT_LABEL;
-        checkDomainName("d=", d.toString(), 2, label);
-        checkDomainName("s=", selector.toString(), 1, label);
+        checkDomainName("d=", d.toString(), 2, !strict);
+        checkDomainName("s=", selector.toString(), 1, !strict);
         int queryNameLength = selector.length() + "._domainkey.".length() + d.length();
         if (queryNameLength > MAX_DOMAIN_NAME_LENGTH) {
             throw new IllegalStateException("Key query name s._domainkey.d is " + queryNameLength
@@ -95,22 +90,26 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
      * @param what the tag, for the error message
      * @param name the name to check as sub-domain *("." sub-domain)
      * @param minLabels the minimum number of labels
+     * @param underscore whether the labels may also hold "_"
      * @throws IllegalStateException if it is not a valid name
      */
-    static void checkDomainName(String what, String name, int minLabels) {
-        checkDomainName(what, name, minLabels, SUB_DOMAIN);
-    }
-
-    private static void checkDomainName(String what, String name, int minLabels, Pattern labelPattern) {
-        String[] labels = name.split("\\.", -1);
-        if (labels.length < minLabels) {
+    private static void checkDomainName(String what, String name, int minLabels, boolean underscore) {
+        int labels = 1;
+        for (int dot = name.indexOf('.'); dot != -1; dot = name.indexOf('.', dot + 1)) {
+            labels++;
+        }
+        if (labels < minLabels) {
             throw new IllegalStateException("Invalid " + what + " [" + name + "]: at least " + minLabels + " labels expected");
         }
-        for (String label : labels) {
-            if (!labelPattern.matcher(label).matches()) {
+        for (int start = 0; start <= name.length(); ) {
+            int dot = name.indexOf('.', start);
+            int end = dot == -1 ? name.length() : dot;
+            String label = name.substring(start, end);
+            if (!TagSyntax.isSubDomain(label, underscore)) {
                 throw new IllegalStateException("Invalid " + what + " [" + name + "]: label [" + label
                         + "] is not a sub-domain (RFC 6376 section 3.5)");
             }
+            start = end + 1;
         }
         if (name.length() > MAX_DOMAIN_NAME_LENGTH) {
             throw new IllegalStateException("Invalid " + what + " [" + name + "]: over " + MAX_DOMAIN_NAME_LENGTH + " octets");
@@ -148,7 +147,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
             throw new IllegalStateException("Invalid i= [" + value + "]: the local part is not well-formed UTF-8"
                     + " (RFC 8616 section 4)");
         }
-        checkDomainName("i= domain", value.substring(at + 1), 2);
+        checkDomainName("i= domain", value.substring(at + 1), 2, false);
     }
 
     // SPEC: sig-q-tag-method = "dns/txt" / x-sig-q-tag-type ["/" x-sig-q-tag-args], the type a
@@ -231,12 +230,6 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         return checkAlgorithm(sign.getHashKeyType() + "-" + sign.getHashMethod());
     }
 
-    // TODO ftext is defined as a sequence of at least one in %d33-57 or
-    // %d59-126
-    private static final Pattern hdrNamePattern = Pattern.compile("^[^: \r\n\t]+$");
-    private static final Pattern timestampPattern = Pattern.compile("^[0-9]{1,12}$");
-    private static final Pattern bodyLengthPattern = Pattern.compile("^[0-9]{1,76}$");
-
     private volatile ParsedValue<List<CharSequence>> parsedHeaders;
 
     public SignatureRecordImpl(String data) {
@@ -289,15 +282,15 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         checkIdentity(identity.toString(), getValue("d").toString());
 
         // RFC 6376 section 3.5: sig-t-tag = %x74 [FWS] "=" [FWS] 1*12DIGIT
-        if (getValue("t") != null && !timestampPattern.matcher(getValue("t")).matches())
+        if (getValue("t") != null && !TagSyntax.isDigits(getValue("t"), 12))
             throw new IllegalStateException("Invalid signature timestamp (t=): " + getValue("t"));
 
         // RFC 6376 section 3.5: sig-l-tag = %x6c [FWS] "=" [FWS] 1*76DIGIT
-        if (!ALL.equals(getValue("l")) && !bodyLengthPattern.matcher(getValue("l")).matches())
+        if (!ALL.equals(getValue("l")) && !TagSyntax.isDigits(getValue("l"), 76))
             throw new IllegalStateException("Invalid body length (l=): " + getValue("l"));
 
         // RFC 6376 section 3.5: x= MUST be greater than t= if both are present
-        if (getValue("x") != null && timestampPattern.matcher(getValue("x")).matches() && getValue("t") != null
+        if (getValue("x") != null && TagSyntax.isDigits(getValue("x"), 12) && getValue("t") != null
                 && Long.parseLong(getValue("x").toString()) <= Long.parseLong(getValue("t").toString()))
             throw new IllegalStateException("Signature expiration (x=) must be greater than its timestamp (t=)");
 
@@ -307,7 +300,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         // (signature expired)
         if (getValue("x") != null) {
             // RFC 6376 section 3.5: sig-x-tag = %x78 [FWS] "=" [FWS] 1*12DIGIT
-            if (!timestampPattern.matcher(getValue("x")).matches())
+            if (!TagSyntax.isDigits(getValue("x"), 12))
                 throw new IllegalStateException("Invalid expiration (x=): " + getValue("x"));
             long expiration = Long.parseLong(getValue("x").toString());
             long lifetime = (expiration - System.currentTimeMillis() / 1000);
@@ -385,7 +378,7 @@ public class SignatureRecordImpl extends TagValue implements SignatureRecord {
         ParsedValue<List<CharSequence>> cached = parsedHeaders;
         if (cached == null || !cached.isFor(h, strict)) {
             cached = new ParsedValue<>(h, strict,
-                    unmodifiable(stringToColonSeparatedList(h.toString(), hdrNamePattern)));
+                    unmodifiable(stringToColonSeparatedList(h.toString(), TagSyntax::isHeaderName)));
             parsedHeaders = cached;
         }
         return cached.get();

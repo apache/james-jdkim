@@ -35,14 +35,6 @@ import java.util.regex.Pattern;
 
 public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
 
-    // SPEC: hyphenated-word = ALPHA [ *(ALPHA / DIGIT / "-") (ALPHA / DIGIT) ]
-    private static final Pattern hyphenatedWordPattern = Pattern
-            .compile("^[a-zA-Z]([a-zA-Z0-9-]*[a-zA-Z0-9])?$");
-
-    // SPEC: key-s-tag-type = "email" / "*" / x-key-s-tag-type ; x-key-s-tag-type = hyphenated-word
-    private static final Pattern serviceTypePattern = Pattern
-            .compile("^(\\*|[a-zA-Z]([a-zA-Z0-9-]*[a-zA-Z0-9])?)$");
-
     // the verifier reads these lists more than once per key: each one is parsed once
     private volatile ParsedValue<List<CharSequence>> serviceTypes;
     private volatile ParsedValue<List<CharSequence>> hashMethods;
@@ -113,7 +105,7 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
 
     private List<CharSequence> parseServiceTypes(String s) {
         if (strict) {
-            return stringToColonSeparatedList(s, serviceTypePattern);
+            return stringToColonSeparatedList(s, TagSyntax::isServiceType);
         }
         List<CharSequence> res = new ArrayList<>();
         for (String type : s.split(":")) {
@@ -154,7 +146,7 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
         ParsedValue<List<CharSequence>> cached = hashMethods;
         if (cached == null || !cached.isFor(source, strict)) {
             cached = new ParsedValue<>(source, strict, ANY.contentEquals(source) ? null
-                    : unmodifiable(stringToColonSeparatedList(source.toString(), hyphenatedWordPattern)));
+                    : unmodifiable(stringToColonSeparatedList(source.toString(), TagSyntax::isHyphenatedWord)));
             hashMethods = cached;
         }
         return cached.get();
@@ -168,7 +160,7 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
         ParsedValue<List<CharSequence>> cached = keyTypes;
         if (cached == null || !cached.isFor(source, strict)) {
             cached = new ParsedValue<>(source, strict,
-                    unmodifiable(stringToColonSeparatedList(source.toString(), hyphenatedWordPattern)));
+                    unmodifiable(stringToColonSeparatedList(source.toString(), TagSyntax::isHyphenatedWord)));
             keyTypes = cached;
         }
         return cached.get();
@@ -268,7 +260,7 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
     private List<CharSequence> parseFlags(String flags) {
         if (strict && containsTag("t")) {
             // SPEC: key-t-tag-flag *( [FWS] ":" [FWS] key-t-tag-flag ), each a hyphenated-word
-            return stringToColonSeparatedList(flags, hyphenatedWordPattern);
+            return stringToColonSeparatedList(flags, TagSyntax::isHyphenatedWord);
         }
         String[] flagsStrings = flags.split(":");
         List<CharSequence> res = new ArrayList<>();

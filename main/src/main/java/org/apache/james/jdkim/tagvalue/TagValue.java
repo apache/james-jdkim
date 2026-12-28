@@ -27,6 +27,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -286,20 +287,16 @@ public class TagValue {
      * SPEC: tag-name = ALPHA *ALNUMPUNC, ALNUMPUNC = ALPHA / DIGIT / "_"
      */
     private static boolean isTagName(CharSequence tag) {
-        if (tag.length() == 0 || !isAlpha(tag.charAt(0))) {
+        if (tag.length() == 0 || !TagSyntax.isAlpha(tag.charAt(0))) {
             return false;
         }
         for (int i = 1; i < tag.length(); i++) {
             char c = tag.charAt(i);
-            if (!isAlpha(c) && !(c >= '0' && c <= '9') && c != '_') {
+            if (!TagSyntax.isAlpha(c) && !TagSyntax.isDigit(c) && c != '_') {
                 return false;
             }
         }
         return true;
-    }
-
-    private static boolean isAlpha(char c) {
-        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
     }
 
     /**
@@ -435,6 +432,14 @@ public class TagValue {
     }
 
     protected List<CharSequence> stringToColonSeparatedList(String h, Pattern pattern) {
+        return stringToColonSeparatedList(h, entry -> pattern.matcher(entry).matches());
+    }
+
+    /**
+     * @param isEntry the syntax of an entry
+     * @throws IllegalStateException if h is not a list of such entries
+     */
+    protected List<CharSequence> stringToColonSeparatedList(String h, Predicate<CharSequence> isEntry) {
         List<CharSequence> headers = new ArrayList<>();
         // SPEC: entry *( [FWS] ":" [FWS] entry ): neither an empty list nor a trailing ":"
         String trimmed = h.trim();
@@ -447,7 +452,7 @@ public class TagValue {
                 p = h.length();
             CharSequence cs = trimFWS(h, i, p - 1, false);
             if (VALIDATION) {
-                if (!pattern.matcher(cs).matches())
+                if (!isEntry.test(cs))
                     throw new IllegalStateException(
                             "Syntax error in field name: " + cs);
             }
