@@ -23,6 +23,7 @@ import org.apache.james.jdkim.api.HashMethod;
 import org.apache.james.jdkim.api.Headers;
 import org.apache.james.jdkim.api.SignatureRecord;
 import org.apache.james.jdkim.exceptions.PermFailException;
+import org.apache.james.jdkim.impl.BodyInputStream;
 import org.apache.james.jdkim.tagvalue.SignatureRecordImpl;
 import org.apache.james.jdkim.api.SigningAlgorithm;
 
@@ -32,7 +33,6 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.Signature;
 import java.security.SignatureException;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -86,10 +86,7 @@ public abstract class DKIMCommon {
                         .println("#" + Headers.lowerCaseFieldName(header) + ":-");
             signature.update(octets(Headers.lowerCaseFieldName(header)));
             signature.update(COLON);
-            byte[] headerValue = relaxedValue(fv);
-            signature.update(headerValue);
-            if (DEEP_DEBUG)
-                System.out.println("#" + new String(headerValue, StandardCharsets.ISO_8859_1) + "#");
+            relaxedValue(fv, signature::update);
         } else {
             signature.update(octets(fv));
             if (DEEP_DEBUG)
@@ -98,19 +95,31 @@ public abstract class DKIMCommon {
     }
 
     /**
+     * Takes canonicalized octets, in order. The array is only valid during the call.
+     */
+    interface OctetSink {
+        void update(byte[] octets, int off, int len) throws SignatureException;
+    }
+
+    private static final int RELAXED_VALUE_BUFFER_SIZE = 4096;
+
+    /**
      * The relaxed canonicalization of the value of a field (RFC 6376 section 3.4.2), in one pass: a CRLF
      * followed by WSP is unfolded, each run of WSP becomes a single SP, and the WSP at the start and at the end
      * of the value is deleted. Only WSP is deleted, never control characters, and a CRLF that is not followed
      * by WSP is kept as is.
      *
      * @param fv the field, name included: the value is what follows the first colon
+     * @param sink gets the canonicalized value, in blocks. It may have got a part of it when this method throws.
      * @throws IllegalArgumentException on a char above U+00FF, see {@link #octets(String)}
      */
-    static byte[] relaxedValue(String fv) {
+    static void relaxedValue(String fv, OctetSink sink) throws SignatureException {
         int n = fv.length();
         int start = fv.indexOf(':') + 1;
-        byte[] out = new byte[n - start];
+        // the canonicalized value is never longer than the value
+        byte[] out = new byte[Math.min(n - start, RELAXED_VALUE_BUFFER_SIZE)];
         int o = 0;
+        boolean empty = true;
         boolean pendingWsp = false;
         for (int i = start; i < n; i++) {
             char c = fv.charAt(i);
@@ -129,14 +138,19 @@ public abstract class DKIMCommon {
                 throw new IllegalArgumentException("Header field holds a char above U+00FF at " + i
                         + ": header fields must carry one octet per char");
             }
-            if (pendingWsp && o > 0) {
+            if (o + 2 > out.length && out.length == RELAXED_VALUE_BUFFER_SIZE) {
+                sink.update(out, 0, o);
+                o = 0;
+            }
+            if (pendingWsp && !empty) {
                 out[o++] = ' ';
             }
             pendingWsp = false;
+            empty = false;
             out[o++] = (byte) c;
         }
         // WSP still pending ends the value: it is deleted
-        return o == out.length ? out : Arrays.copyOf(out, o);
+        sink.update(out, 0, o);
     }
 
     protected static void signatureCheck(Headers h, SignatureRecord sign,
@@ -203,10 +217,14 @@ public abstract class DKIMCommon {
 
     public static void streamCopy(InputStream bodyIs, OutputStream out)
             throws IOException {
-        byte[] buffer = new byte[2048];
-        int read;
-        while ((read = bodyIs.read(buffer)) > 0) {
-            out.write(buffer, 0, read);
+        if (bodyIs instanceof BodyInputStream) {
+            bodyIs.transferTo(out);
+        } else {
+            byte[] buffer = new byte[2048];
+            int read;
+            while ((read = bodyIs.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
         }
         bodyIs.close();
         out.close();

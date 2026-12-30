@@ -21,10 +21,8 @@ package org.apache.james.jdkim.impl;
 
 import org.apache.james.jdkim.api.Headers;
 import org.apache.james.mime4j.MimeException;
-import org.apache.james.mime4j.MimeIOException;
-import org.apache.james.mime4j.dom.MessageBuilder;
-import org.apache.james.mime4j.dom.SingleBody;
-import org.apache.james.mime4j.message.DefaultMessageBuilder;
+import org.apache.james.mime4j.io.MaxHeaderLengthLimitException;
+import org.apache.james.mime4j.io.MaxHeaderLimitException;
 import org.apache.james.mime4j.stream.MimeConfig;
 
 import java.io.IOException;
@@ -41,31 +39,23 @@ import java.util.Map;
  */
 public class Message implements Headers {
 
-    private final org.apache.james.mime4j.dom.Message message;
     private final List<String> fields;
     private final Map<String, List<String>> fieldsByName;
+    private final InputStream body;
+    private boolean bodyTaken;
 
     /**
-     * Creates a new <code>Header</code> from the specified stream.
+     * Reads the header of a message. Its body is not read, see {@link #getBodyInputStream()}.
      *
-     * @param is the stream to read the header from.
+     * @param is the stream to read the message from.
      * @throws IOException     on I/O errors.
      * @throws MimeException  on MIME protocol violations, or when a parsing limit is exceeded.
      */
     public Message(InputStream is) throws IOException, MimeException {
-        MessageBuilder mb = newMessageBuilder();
+        HeaderBlock header = HeaderBlock.read(new CrlfConvertingInputStream(is), MAX_HEADER_BLOCK_LENGTH);
 
-        // mime4j drops the fields whose name it cannot parse and normalizes the
-        // others: the fields are taken from the raw header bytes instead.
-        HeaderCapturingInputStream header = new HeaderCapturingInputStream(new CrlfConvertingInputStream(is));
-        try {
-            this.message = mb.parseMessage(header);
-        } catch (MimeIOException e) {
-            // a parsing limit or a MIME violation, not an I/O error: callers report it as a permanent error
-            throw e.getCause() != null ? e.getCause() : new MimeException(e);
-        }
-
-        List<String> all = splitFields(new String(header.getHeader(), StandardCharsets.ISO_8859_1));
+        List<String> all = splitFields(header.buffer(), header.length());
+        checkHeaderLimits(all);
         Map<String, List<String>> byName = new HashMap<>();
         for (String field : all) {
             byName.computeIfAbsent(rawName(field), name -> new ArrayList<>()).add(field);
@@ -73,71 +63,79 @@ public class Message implements Headers {
         byName.replaceAll((name, list) -> Collections.unmodifiableList(list));
         this.fields = Collections.unmodifiableList(all);
         this.fieldsByName = byName;
+        this.body = header.body();
     }
 
-    // mime4j's permissive profile, without its per-field limits (4096 fields, 64 KB per field): RFC 5322
-    // sets none, and a To: listing a few thousand recipients exceeds 64 KB. The memory the header takes
-    // stays bounded by the limits on the whole header (16384 fields, 1 MB), which a single field cannot
-    // exceed anyway. A built MimeConfig is immutable: one instance serves every message.
-    private static final MimeConfig CONFIG = MimeConfig.copy(MimeConfig.PERMISSIVE)
-            .setMaxHeaderCount(MimeConfig.PERMISSIVE.getMaxTotalHeaderCount())
-            .setMaxHeaderLen((int) Math.min(Integer.MAX_VALUE, MimeConfig.PERMISSIVE.getMaxTotalHeaderLen()))
-            .build();
-
+    // The limits of mime4j's permissive profile on the whole header (16384 fields, 1 MB), which bound the memory it
+    // takes. Its per-field limits are not applied: RFC 5322 sets none, and a To: listing a few thousand recipients
+    // exceeds 64 KB.
+    private static final int MAX_HEADER_COUNT = MimeConfig.PERMISSIVE.getMaxTotalHeaderCount();
+    private static final long MAX_HEADER_LENGTH = MimeConfig.PERMISSIVE.getMaxTotalHeaderLen();
     /**
-     * A builder per message, created directly: MessageServiceFactory#newInstance looks its implementation up
-     * with a ServiceLoader, reading a jar resource on every call.
+     * The longest header block these limits allow: they count neither the line end of each field nor the final
+     * empty line.
      */
-    private static MessageBuilder newMessageBuilder() {
-        DefaultMessageBuilder mb = new DefaultMessageBuilder();
-        mb.setMimeEntityConfig(CONFIG);
-        mb.setFlatMode(true);
-        mb.setContentDecoding(false);
-        return mb;
+    private static final long MAX_HEADER_BLOCK_LENGTH = MAX_HEADER_COUNT <= 0 || MAX_HEADER_LENGTH <= 0
+            ? Long.MAX_VALUE
+            : MAX_HEADER_LENGTH + 2L * MAX_HEADER_COUNT + 2;
+
+    private static void checkHeaderLimits(List<String> fields) throws MimeException {
+        if (MAX_HEADER_COUNT > 0 && fields.size() > MAX_HEADER_COUNT) {
+            throw new MaxHeaderLimitException("Maximum total header limit (" + MAX_HEADER_COUNT + ") exceeded");
+        }
+        long length = 0;
+        for (String field : fields) {
+            length += field.length();
+        }
+        if (MAX_HEADER_LENGTH > 0 && length > MAX_HEADER_LENGTH) {
+            throw new MaxHeaderLengthLimitException("Maximum total header length limit (" + MAX_HEADER_LENGTH + ") exceeded");
+        }
     }
 
     /**
      * Splits a CRLF-terminated header block into raw fields: a line starting
-     * with WSP continues the previous field.
+     * with WSP continues the previous field. mime4j would drop the fields whose
+     * name it cannot parse, and normalize the others.
      *
      * @throws MimeException on a line that is neither a field nor a
      *                       continuation: DKIM cannot vouch for a header block
      *                       it does not see whole.
      */
-    private static List<String> splitFields(String header) throws MimeException {
+    private static List<String> splitFields(byte[] header, int length) throws MimeException {
         List<String> all = new ArrayList<>();
-        StringBuilder current = null;
         int start = 0;
-        while (start < header.length()) {
-            int end = header.indexOf("\r\n", start);
-            if (end == -1) {
-                end = header.length();
+        // an empty line ends the header block
+        while (start < length && !isCrlf(header, start, length)) {
+            int end = start;
+            while (end < length && !(isCrlf(header, end, length) && !isWsp(header, end + 2, length))) {
+                end++;
             }
-            String line = header.substring(start, end);
+            String field = new String(header, start, end - start, StandardCharsets.ISO_8859_1);
+            checkField(field);
+            all.add(field);
             start = end + 2;
-            if (line.isEmpty()) {
-                // end of the header block
-                break;
-            }
-            if (current != null && (line.charAt(0) == ' ' || line.charAt(0) == '\t')) {
-                current.append("\r\n").append(line);
-                continue;
-            }
-            addField(all, current);
-            current = new StringBuilder(line);
         }
-        addField(all, current);
         return all;
     }
 
-    private static void addField(List<String> all, StringBuilder field) throws MimeException {
-        if (field == null) {
-            return;
-        }
-        if (field.indexOf(":") == -1 || field.charAt(0) == ' ' || field.charAt(0) == '\t') {
+    private static boolean isCrlf(byte[] header, int i, int length) {
+        return header[i] == '\r' && i + 1 < length && header[i + 1] == '\n';
+    }
+
+    private static boolean isWsp(byte[] header, int i, int length) {
+        return i < length && (header[i] == ' ' || header[i] == '\t');
+    }
+
+    private static void checkField(String field) throws MimeException {
+        int colon = field.indexOf(':');
+        if (colon == -1 || field.charAt(0) == ' ' || field.charAt(0) == '\t') {
             throw new MimeException("Malformed header field: " + field);
         }
-        all.add(field.toString());
+        int fold = field.indexOf("\r\n");
+        if (fold != -1 && fold < colon) {
+            // readers that unfold before they look for the name would see another name than rawName does
+            throw new MimeException("Malformed header field, folded before its colon: " + field);
+        }
     }
 
     /**
@@ -152,12 +150,19 @@ public class Message implements Headers {
         return Headers.lowerCaseFieldName(field.substring(0, end));
     }
 
+    /**
+     * The body, with CRLF line ends. It is read from the stream the message was created with, as it is
+     * consumed: it can be read once only, and before that stream is closed. Closing it does not close that
+     * stream.
+     *
+     * @throws IllegalStateException on a second call: the body would be missing what was read already
+     */
     public InputStream getBodyInputStream() {
-        try {
-            return ((SingleBody) message.getBody()).getInputStream();
-        } catch (IOException e) {
-            return null;
+        if (bodyTaken) {
+            throw new IllegalStateException("The body of a message can be read once only");
         }
+        bodyTaken = true;
+        return body;
     }
 
     /**
@@ -181,13 +186,12 @@ public class Message implements Headers {
      * @return headers
      */
     public String toString() {
-        return message.toString();
+        return String.join("\r\n", fields);
     }
 
     /**
-     * Make sure to dispose the message once used.
+     * Does nothing: the message holds no resource but the stream it was created with, which its creator closes.
      */
     public void dispose() {
-        this.message.dispose();
     }
 }

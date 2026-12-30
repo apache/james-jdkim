@@ -27,6 +27,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -46,7 +47,8 @@ public class TagValue {
     public static final String STRICT_VALIDATION_PROPERTY = "james.jdkim.strict.validation";
 
     /**
-     * @return whether the strict syntax checks are enabled, see {@link #STRICT_VALIDATION_PROPERTY}
+     * @return whether the strict syntax checks are enabled, see {@link #STRICT_VALIDATION_PROPERTY}. A record
+     * reads it once, when it is created.
      */
     public static boolean isStrictValidation() {
         return !"false".equalsIgnoreCase(System.getProperty(STRICT_VALIDATION_PROPERTY, "true").trim());
@@ -60,6 +62,10 @@ public class TagValue {
     // we may use a TreeMap because we may need to know original order.
     private final Map<String, CharSequence> tagValues;
 
+    /**
+     * {@link #isStrictValidation()} when this record was created
+     */
+    protected final boolean strict;
     protected final Set<String> mandatoryTags = new HashSet<>();
     protected final Map<String, CharSequence> defaults = new HashMap<>();
     private String stringRepresentation = null;
@@ -129,6 +135,7 @@ public class TagValue {
     }
 
     public TagValue(String data) {
+        strict = isStrictValidation();
         tagValues = newTagValue();
         init();
         parse(data);
@@ -155,7 +162,7 @@ public class TagValue {
             if (equal == -1) {
                 // only FWS may follow the final ";"
                 if (!isFWS(data, i, data.length())) {
-                    throw new IllegalStateException(
+                    throw new RecordSyntaxException(
                             "Unexpected termination at position " + i + ": "
                                     + data + " | [" + data.substring(i) + "]");
                 }
@@ -170,28 +177,28 @@ public class TagValue {
             }
 
             if (equal > next) {
-                throw new IllegalStateException("Found ';' before '=' in "
+                throw new RecordSyntaxException("Found ';' before '=' in "
                         + data);
             }
 
-            if (isStrictValidation()) {
+            if (strict) {
                 // SPEC: tag-spec = [FWS] tag-name [FWS] "=" [FWS] tag-value [FWS]: trimFWS removes any number of folds
                 checkSingleFWSAround(data, i, equal);
                 checkSingleFWSAround(data, equal + 1, next);
             }
             CharSequence tag = trimFWS(data, i, equal - 1, true).toString();
             if (VALIDATION && !isTagName(tag)) {
-                throw new IllegalStateException("Syntax error in tag: " + tag);
+                throw new RecordSyntaxException("Syntax error in tag: " + tag);
             }
             String tagString = tag.toString();
             if (tagValues.containsKey(tagString)) {
-                throw new IllegalStateException(
+                throw new RecordSyntaxException(
                         "Syntax error (duplicate tag): " + tag);
             }
 
             CharSequence value = trimFWS(data, equal + 1, next - 1, true);
             if (VALIDATION && !isValue(value)) {
-                throw new IllegalStateException("Syntax error in value: "
+                throw new RecordSyntaxException("Syntax error in value: "
                         + value);
             }
 
@@ -218,18 +225,18 @@ public class TagValue {
         if (contentStart == end) {
             // no content: the run holds the FWS before and the FWS after an empty value
             if (!isTwoFWS(data, start, end)) {
-                throw new IllegalStateException("Syntax error: whitespace that is not FWS in ["
+                throw new RecordSyntaxException("Syntax error: whitespace that is not FWS in ["
                         + data.substring(start, end) + "]");
             }
             return;
         }
         if (!isFWS(data, start, contentStart) || !isFWS(data, contentEnd, end)) {
-            throw new IllegalStateException("Syntax error: whitespace that is not FWS in ["
+            throw new RecordSyntaxException("Syntax error: whitespace that is not FWS in ["
                     + data.substring(start, end) + "]");
         }
     }
 
-    private static boolean isFWSChar(char c) {
+    static boolean isFWSChar(char c) {
         return c == ' ' || c == '\t' || c == '\r' || c == '\n';
     }
 
@@ -280,20 +287,16 @@ public class TagValue {
      * SPEC: tag-name = ALPHA *ALNUMPUNC, ALNUMPUNC = ALPHA / DIGIT / "_"
      */
     private static boolean isTagName(CharSequence tag) {
-        if (tag.length() == 0 || !isAlpha(tag.charAt(0))) {
+        if (tag.length() == 0 || !TagSyntax.isAlpha(tag.charAt(0))) {
             return false;
         }
         for (int i = 1; i < tag.length(); i++) {
             char c = tag.charAt(i);
-            if (!isAlpha(c) && !(c >= '0' && c <= '9') && c != '_') {
+            if (!TagSyntax.isAlpha(c) && !TagSyntax.isDigit(c) && c != '_') {
                 return false;
             }
         }
         return true;
-    }
-
-    private static boolean isAlpha(char c) {
-        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
     }
 
     /**
@@ -424,16 +427,24 @@ public class TagValue {
         // check mandatory fields
         for (String tag : mandatoryTags) {
             if (getValue(tag) == null)
-                throw new IllegalStateException("Missing mandatory tag: " + tag);
+                throw new RecordSyntaxException("Missing mandatory tag: " + tag);
         }
     }
 
     protected List<CharSequence> stringToColonSeparatedList(String h, Pattern pattern) {
+        return stringToColonSeparatedList(h, entry -> pattern.matcher(entry).matches());
+    }
+
+    /**
+     * @param isEntry the syntax of an entry
+     * @throws IllegalStateException if h is not a list of such entries
+     */
+    protected List<CharSequence> stringToColonSeparatedList(String h, Predicate<CharSequence> isEntry) {
         List<CharSequence> headers = new ArrayList<>();
         // SPEC: entry *( [FWS] ":" [FWS] entry ): neither an empty list nor a trailing ":"
         String trimmed = h.trim();
-        if (isStrictValidation() && (trimmed.isEmpty() || trimmed.charAt(trimmed.length() - 1) == ':')) {
-            throw new IllegalStateException("Syntax error in list: empty entry in [" + h + "]");
+        if (strict && (trimmed.isEmpty() || trimmed.charAt(trimmed.length() - 1) == ':')) {
+            throw new RecordSyntaxException("Syntax error in list: empty entry in [" + h + "]");
         }
         for (int i = 0; i < h.length(); i++) {
             int p = h.indexOf(':', i);
@@ -441,8 +452,8 @@ public class TagValue {
                 p = h.length();
             CharSequence cs = trimFWS(h, i, p - 1, false);
             if (VALIDATION) {
-                if (!pattern.matcher(cs).matches())
-                    throw new IllegalStateException(
+                if (!isEntry.test(cs))
+                    throw new RecordSyntaxException(
                             "Syntax error in field name: " + cs);
             }
             headers.add(cs);

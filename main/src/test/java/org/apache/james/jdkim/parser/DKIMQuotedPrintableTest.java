@@ -122,4 +122,11 @@ public class DKIMQuotedPrintableTest {
         assertThatThrownBy(() -> DKIMQuotedPrintable.dkimQuotedPrintableDecode("a;b"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    public void shouldDecodeEveryOctet() {
+        for (int octet = 0; octet < 256; octet++) {
+            assertEquals(String.valueOf((char) octet), DKIMQuotedPrintable.dkimQuotedPrintableDecode(String.format("=%02X", octet)));
+        }
+    }
 }

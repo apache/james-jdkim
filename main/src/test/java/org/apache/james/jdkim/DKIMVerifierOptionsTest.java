@@ -355,4 +355,27 @@ public class DKIMVerifierOptionsTest {
         assertThatThrownBy(() -> new VerifierOptions.Builder().withPublicKeyRecordRetriever(null).build())
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    public void shouldReturnKeyLookupBudget() {
+        assertEquals(Duration.ofSeconds(30), new VerifierOptions.Builder().build().getKeyLookupBudget());
+        assertEquals(Duration.ofSeconds(5), new VerifierOptions.Builder().withKeyLookupBudget(Duration.ofSeconds(5)).build().getKeyLookupBudget());
+
+        System.setProperty(VerifierOptions.KEY_LOOKUP_BUDGET_SECONDS_PROPERTY, "12");
+        try {
+            assertEquals(Duration.ofSeconds(12), new VerifierOptions.Builder().build().getKeyLookupBudget());
+        } finally {
+            System.clearProperty(VerifierOptions.KEY_LOOKUP_BUDGET_SECONDS_PROPERTY);
+        }
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void shouldRejectNullKeyLookupBudget() {
+        new VerifierOptions.Builder().withKeyLookupBudget(null).build();
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void shouldRejectZeroKeyLookupBudget() {
+        new VerifierOptions.Builder().withKeyLookupBudget(Duration.ZERO).build();
+    }
 }

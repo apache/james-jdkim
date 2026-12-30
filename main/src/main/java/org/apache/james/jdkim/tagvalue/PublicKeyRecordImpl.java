@@ -35,14 +35,6 @@ import java.util.regex.Pattern;
 
 public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
 
-    // SPEC: hyphenated-word = ALPHA [ *(ALPHA / DIGIT / "-") (ALPHA / DIGIT) ]
-    private static final Pattern hyphenatedWordPattern = Pattern
-            .compile("^[a-zA-Z]([a-zA-Z0-9-]*[a-zA-Z0-9])?$");
-
-    // SPEC: key-s-tag-type = "email" / "*" / x-key-s-tag-type ; x-key-s-tag-type = hyphenated-word
-    private static final Pattern serviceTypePattern = Pattern
-            .compile("^(\\*|[a-zA-Z]([a-zA-Z0-9-]*[a-zA-Z0-9])?)$");
-
     // the verifier reads these lists more than once per key: each one is parsed once
     private volatile ParsedValue<List<CharSequence>> serviceTypes;
     private volatile ParsedValue<List<CharSequence>> hashMethods;
@@ -78,16 +70,16 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
             // if "v" is specified it must be the first tag
             String firstKey = tagSet().iterator().next();
             if (!"v".equals(firstKey))
-                throw new IllegalStateException(
+                throw new RecordSyntaxException(
                         "Existing v= tag MUST be the first in the record list ("
                                 + firstKey + ")");
         }
         if (!"DKIM1".equals(getValue("v")))
-            throw new IllegalStateException(
+            throw new RecordSyntaxException(
                     "Unknown version for v= (expected DKIM1): " + getValue("v"));
         if ("".equals(getValue("p")))
-            throw new IllegalStateException("Revoked key. 'p=' in record");
-        if (isStrictValidation()) {
+            throw new RecordSyntaxException("Revoked key. 'p=' in record");
+        if (strict) {
             // a malformed list is a key syntax error (RFC 6376 section 6.1.2)
             getServiceTypes();
             getAcceptableHashMethods();
@@ -103,18 +95,17 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
      */
     public List<CharSequence> getServiceTypes() {
         CharSequence source = getValue("s");
-        boolean strict = isStrictValidation();
         ParsedValue<List<CharSequence>> cached = serviceTypes;
         if (cached == null || !cached.isFor(source, strict)) {
-            cached = new ParsedValue<>(source, strict, unmodifiable(parseServiceTypes(source.toString(), strict)));
+            cached = new ParsedValue<>(source, strict, unmodifiable(parseServiceTypes(source.toString())));
             serviceTypes = cached;
         }
         return cached.get();
     }
 
-    private List<CharSequence> parseServiceTypes(String s, boolean strict) {
+    private List<CharSequence> parseServiceTypes(String s) {
         if (strict) {
-            return stringToColonSeparatedList(s, serviceTypePattern);
+            return stringToColonSeparatedList(s, TagSyntax::isServiceType);
         }
         List<CharSequence> res = new ArrayList<>();
         for (String type : s.split(":")) {
@@ -152,11 +143,10 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
      */
     public List<CharSequence> getAcceptableHashMethods() {
         CharSequence source = getValue("h");
-        boolean strict = isStrictValidation();
         ParsedValue<List<CharSequence>> cached = hashMethods;
         if (cached == null || !cached.isFor(source, strict)) {
-            cached = new ParsedValue<>(source, strict, ANY.equals(source) ? null
-                    : unmodifiable(stringToColonSeparatedList(source.toString(), hyphenatedWordPattern)));
+            cached = new ParsedValue<>(source, strict, ANY.contentEquals(source) ? null
+                    : unmodifiable(stringToColonSeparatedList(source.toString(), TagSyntax::isHyphenatedWord)));
             hashMethods = cached;
         }
         return cached.get();
@@ -167,11 +157,10 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
      */
     public List<CharSequence> getAcceptableKeyTypes() {
         CharSequence source = getValue("k");
-        boolean strict = isStrictValidation();
         ParsedValue<List<CharSequence>> cached = keyTypes;
         if (cached == null || !cached.isFor(source, strict)) {
             cached = new ParsedValue<>(source, strict,
-                    unmodifiable(stringToColonSeparatedList(source.toString(), hyphenatedWordPattern)));
+                    unmodifiable(stringToColonSeparatedList(source.toString(), TagSyntax::isHyphenatedWord)));
             keyTypes = cached;
         }
         return cached.get();
@@ -198,9 +187,8 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
      */
     @Override
     public boolean isGranularityMatching(CharSequence localPart) {
-        // validates g= as the pattern does, and caches it
-        getGranularityPattern();
         String g = getValue("g").toString();
+        checkGranularity(g);
         if (g.isEmpty()) {
             // SPEC: An empty "g=" value never matches any addresses.
             return false;
@@ -231,13 +219,22 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
         return true;
     }
 
-    private static Pattern parseGranularity(String g) {
-        int pStar = g.indexOf('*');
-        if (VALIDATION) {
-            if (!isGranularity(g))
-                throw new IllegalStateException("Syntax error in granularity: "
-                        + g);
+    /**
+     * @throws IllegalStateException if g is not a run of atext with at most one wildcard
+     */
+    private static void checkGranularity(String g) {
+        if (VALIDATION && !isGranularity(g)) {
+            throw new RecordSyntaxException("Syntax error in granularity: " + g);
         }
+        int star = g.indexOf('*');
+        if (star != -1 && g.indexOf('*', star + 1) != -1) {
+            throw new RecordSyntaxException("Invalid granularity using more than one wildcard: " + g);
+        }
+    }
+
+    private static Pattern parseGranularity(String g) {
+        checkGranularity(g);
+        int pStar = g.indexOf('*');
         if (g.isEmpty()) {
             // TODO this works but smells too much as an hack.
             // in case of "g=" with nothing specified then we return a pattern
@@ -245,10 +242,6 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
             // SPEC: An empty "g=" value never matches any addresses.
             return Pattern.compile("@");
         } else if (pStar != -1) {
-            if (g.indexOf('*', pStar + 1) != -1)
-                throw new IllegalStateException(
-                        "Invalid granularity using more than one wildcard: "
-                                + g);
             // DOTALL: the wildcard matches any local part, line terminators included
             String pattern = "^" + Pattern.quote(g.substring(0, pStar))
                     + ".*" + Pattern.quote(g.substring(pStar + 1)) + "$";
@@ -260,19 +253,18 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
 
     public List<CharSequence> getFlags() {
         CharSequence source = getValue("t");
-        boolean strict = isStrictValidation();
         ParsedValue<List<CharSequence>> cached = flags;
         if (cached == null || !cached.isFor(source, strict)) {
-            cached = new ParsedValue<>(source, strict, unmodifiable(parseFlags(source.toString(), strict)));
+            cached = new ParsedValue<>(source, strict, unmodifiable(parseFlags(source.toString())));
             flags = cached;
         }
         return cached.get();
     }
 
-    private List<CharSequence> parseFlags(String flags, boolean strict) {
+    private List<CharSequence> parseFlags(String flags) {
         if (strict && containsTag("t")) {
             // SPEC: key-t-tag-flag *( [FWS] ":" [FWS] key-t-tag-flag ), each a hyphenated-word
-            return stringToColonSeparatedList(flags, hyphenatedWordPattern);
+            return stringToColonSeparatedList(flags, TagSyntax::isHyphenatedWord);
         }
         String[] flagsStrings = flags.split(":");
         List<CharSequence> res = new ArrayList<>();
@@ -298,22 +290,22 @@ public class PublicKeyRecordImpl extends TagValue implements PublicKeyRecord {
         try {
             // only rsa-* signatures are implemented: never let DNS data pick the KeyFactory
             if (!"rsa".equalsIgnoreCase(getValue("k").toString()))
-                throw new IllegalStateException("Unsupported key type: " + getValue("k"));
+                throw new RecordSyntaxException("Unsupported key type: " + getValue("k"));
             byte[] key = decodeBase64(getValue("p"));
             KeyFactory keyFactory = KeyFactory.getInstance("RSA");
             X509EncodedKeySpec pubSpec = new X509EncodedKeySpec(key);
             PublicKey publicKey = keyFactory.generatePublic(pubSpec);
             if (!(publicKey instanceof RSAPublicKey))
-                throw new IllegalStateException("Not an RSA key: " + publicKey.getAlgorithm());
+                throw new RecordSyntaxException("Not an RSA key: " + publicKey.getAlgorithm());
             return publicKey;
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("Unknown algorithm: "
                     + e.getMessage());
         } catch (InvalidKeySpecException e) {
-            throw new IllegalStateException("Invalid key spec: "
+            throw new RecordSyntaxException("Invalid key spec: "
                     + e.getMessage());
         } catch (IllegalArgumentException e) {
-            throw new IllegalStateException("Invalid key encoding: "
+            throw new RecordSyntaxException("Invalid key encoding: "
                     + e.getMessage());
         }
     }

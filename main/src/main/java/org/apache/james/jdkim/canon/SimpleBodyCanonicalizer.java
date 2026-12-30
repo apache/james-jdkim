@@ -78,6 +78,32 @@ public class SimpleBodyCanonicalizer extends FilterOutputStream {
         }
     }
 
+    /**
+     * Same as {@link #write(byte[], int, int)}, for at least one octet, none of them a CR, and the first one not
+     * the LF of a CR already written.
+     */
+    void writeWithoutCR(byte[] b, int off, int len) throws IOException {
+        endLoneCR();
+        dumpCRLF();
+        emit(b, off, len);
+        hasContent = true;
+    }
+
+    /**
+     * Same as writing a CR, then a LF.
+     */
+    void writeCRLF() throws IOException {
+        endLoneCR();
+        countCRLF++;
+    }
+
+    private void endLoneCR() throws IOException {
+        if (lastWasCR) {
+            lastWasCR = false;
+            writeContent('\r');
+        }
+    }
+
     public void write(int b) throws IOException {
         // OutputStream#write(int): the 24 high-order bits are ignored
         b &= 0xFF;

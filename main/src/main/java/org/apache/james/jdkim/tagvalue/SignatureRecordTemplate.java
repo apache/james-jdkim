@@ -23,7 +23,6 @@ import java.util.Base64;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 import org.apache.james.jdkim.api.HashMethod;
 import org.apache.james.jdkim.api.SignatureRecord;
@@ -31,12 +30,6 @@ import org.apache.james.jdkim.api.SigningAlgorithm;
 import org.apache.james.jdkim.parser.DKIMQuotedPrintable;
 
 public class SignatureRecordTemplate extends TagValue implements SignatureRecord {
-
-    // TODO ftext is defined as a sequence of at least one in %d33-57 or
-    // %d59-126
-    private static final Pattern hdrNamePattern = Pattern.compile("^[^: \r\n\t]+$");
-    private static final Pattern timestampPattern = Pattern.compile("^[0-9]{1,12}$");
-    private static final Pattern bodyLengthPattern = Pattern.compile("^[0-9]{1,76}$");
 
     public SignatureRecordTemplate(String data) {
         super(data);
@@ -71,10 +64,10 @@ public class SignatureRecordTemplate extends TagValue implements SignatureRecord
         if (getValue("a") != null) {
             SignatureRecordImpl.checkAlgorithm(getValue("a"));
         }
-        SignatureRecordImpl.checkSdidAndSelector(getValue("d"), getValue("s"));
+        SignatureRecordImpl.checkSdidAndSelector(getValue("d"), getValue("s"), strict);
         getRecordLookupMethods();
         if (getValue("z") != null) {
-            SignatureRecordImpl.checkCopiedHeaderFields(getValue("z"));
+            SignatureRecordImpl.checkCopiedHeaderFields(getValue("z"), strict);
         }
         // TODO: what about v=0.5 and no v= at all?
         // do specs allow parsing? what should we check?
@@ -96,25 +89,25 @@ public class SignatureRecordTemplate extends TagValue implements SignatureRecord
 
         // An empty t= asks the signer to fill in the signing time.
         if (getValue("t") != null && getValue("t").length() > 0
-                && !timestampPattern.matcher(getValue("t")).matches())
+                && !TagSyntax.isDigits(getValue("t"), 12))
             throw new IllegalStateException("Invalid signature timestamp (t=): " + getValue("t"));
 
         // RFC 6376 section 3.5: sig-l-tag = %x6c [FWS] "=" [FWS] 1*76DIGIT
-        if (!ALL.equals(getValue("l")) && !bodyLengthPattern.matcher(getValue("l")).matches())
+        if (!ALL.equals(getValue("l")) && !TagSyntax.isDigits(getValue("l"), 76))
             throw new IllegalStateException("Invalid body length (l=): " + getValue("l"));
 
         // RFC 6376 section 3.5: x= MUST be greater than t= if both are present
-        if (getValue("x") != null && timestampPattern.matcher(getValue("x")).matches() && getValue("t") != null && getValue("t").length() > 0
+        if (getValue("x") != null && TagSyntax.isDigits(getValue("x"), 12) && getValue("t") != null && getValue("t").length() > 0
                 && Long.parseLong(getValue("x").toString()) <= Long.parseLong(getValue("t").toString()))
             throw new IllegalStateException("Signature expiration (x=) must be greater than its timestamp (t=)");
 
-        SignatureRecordImpl.checkIdentity(identity);
+        SignatureRecordImpl.checkIdentity(identity, strict);
 
         // when "x=" exists and signature expired then return PERMFAIL
         // (signature expired)
         if (getValue("x") != null) {
             // RFC 6376 section 3.5: sig-x-tag = %x78 [FWS] "=" [FWS] 1*12DIGIT
-            if (!timestampPattern.matcher(getValue("x")).matches())
+            if (!TagSyntax.isDigits(getValue("x"), 12))
                 throw new IllegalStateException("Invalid expiration (x=): " + getValue("x"));
             long expiration = Long.parseLong(getValue("x").toString());
             long lifetime = (expiration - System.currentTimeMillis() / 1000);
@@ -163,7 +156,7 @@ public class SignatureRecordTemplate extends TagValue implements SignatureRecord
      */
     public List<CharSequence> getHeaders() {
         return stringToColonSeparatedList(getValue("h").toString(),
-                hdrNamePattern);
+                TagSyntax::isHeaderName);
     }
 
     // If i= is unspecified the default is @d
@@ -271,7 +264,8 @@ public class SignatureRecordTemplate extends TagValue implements SignatureRecord
 
     public Long getSignatureTimestamp() {
         CharSequence cs = getValue("t");
-        if (cs == null) return null;
+        // an empty t= asks the signer to fill in the signing time: there is none yet
+        if (cs == null || cs.length() == 0) return null;
         return Long.parseLong(cs.toString());
     }
 
@@ -297,7 +291,6 @@ public class SignatureRecordTemplate extends TagValue implements SignatureRecord
 
     public List<CharSequence> getRecordLookupMethods() {
         String flags = getValue("q").toString();
-        boolean strict = isStrictValidation();
         // -1 keeps the trailing empty entries, to reject them
         String[] flagsStrings = flags.split(":", strict ? -1 : 0);
         List<CharSequence> res = new LinkedList<>();

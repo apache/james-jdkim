@@ -38,6 +38,7 @@ import org.apache.james.jdkim.exceptions.SignatureMismatchException;
 import org.apache.james.jdkim.exceptions.TempFailException;
 import org.apache.james.jdkim.impl.BodyHasherImpl;
 import org.apache.james.jdkim.impl.CompoundBodyHasher;
+import org.apache.james.jdkim.impl.KeyLookups;
 import org.apache.james.jdkim.impl.Message;
 import org.apache.james.jdkim.tagvalue.PublicKeyRecordImpl;
 import org.apache.james.jdkim.tagvalue.SignatureRecordImpl;
@@ -78,7 +79,37 @@ public class DKIMVerifier {
      * with the number of verified messages, and concurrent calls do not see each other's.
      */
     private final ThreadLocal<List<Result>> lastResults = ThreadLocal.withInitial(Collections::emptyList);
+    /**
+     * The key lookups of the message whose signatures the thread is checking: {@link #publicRecordLookup}, which
+     * subclasses may override, has no parameter for them.
+     */
+    private final ThreadLocal<KeyLookups> messageLookups = new ThreadLocal<>();
     private final VerifierOptions options;
+
+    /**
+     * A signature refused before its key is looked up. The sender chooses how many of them a message holds, and
+     * most only end up in a {@link Result}: the stack trace is only filled in for the one that is thrown.
+     */
+    private static class RefusedSignatureException extends PermFailException {
+        private static final long serialVersionUID = -2735912047711625983L;
+
+        private RefusedSignatureException(String message, SignatureRecord signatureRecord) {
+            super(message, signatureRecord);
+        }
+
+        private RefusedSignatureException(String message, SignatureRecord signatureRecord, Exception cause) {
+            super(message, signatureRecord, cause);
+        }
+
+        @Override
+        public synchronized Throwable fillInStackTrace() {
+            return this;
+        }
+
+        private void fillInOwnStackTrace() {
+            super.fillInStackTrace();
+        }
+    }
 
     public DKIMVerifier() {
         this(new VerifierOptions.Builder().build());
@@ -190,6 +221,12 @@ public class DKIMVerifier {
      */
     public PublicKeyRecord publicRecordLookup(SignatureRecord sign)
             throws TempFailException, PermFailException {
+        KeyLookups lookups = messageLookups.get();
+        return publicRecordLookup(sign, lookups != null ? lookups : new KeyLookups(options.getKeyLookupBudget()));
+    }
+
+    private PublicKeyRecord publicRecordLookup(SignatureRecord sign, KeyLookups lookups)
+            throws TempFailException, PermFailException {
         PublicKeyRecord key = null;
         TempFailException lastTempFailure = null;
         PermFailException lastPermFailure = null;
@@ -203,7 +240,7 @@ public class DKIMVerifier {
             String method = rlm.next();
             try {
                 PublicKeyRecordRetriever pkrr = getPublicKeyRecordRetriever();
-                List<String> records = pkrr.getRecords(method, sign.getSelector()
+                List<String> records = lookups.getRecords(pkrr, method, sign.getSelector()
                         .toString(), sign.getDToken().toString());
                 PublicKeyRecord tempKey = publicKeySelector(records);
                 // checks wether the key is applicable to the signature
@@ -237,7 +274,8 @@ public class DKIMVerifier {
 
     /**
      * Verifies all of the DKIM-Signature records declared in the supplied input
-     * stream
+     * stream. The keys are looked up between the header and the body: the stream
+     * has to stay readable meanwhile.
      *
      * @param is inputStream
      * @return a list of verified signature records.
@@ -260,7 +298,13 @@ public class DKIMVerifier {
                         + e1.getMessage(), e1);
             }
             try {
-                return verify(message, message.getBodyInputStream());
+                InputStream body = message.getBodyInputStream();
+                List<SignatureRecord> verified = verify(message, body);
+                if (verified == null) {
+                    // no signature: the stream is read to its end all the same, its source may rely on it
+                    drain(body);
+                }
+                return verified;
             } finally {
                 message.dispose();
             }
@@ -269,7 +313,23 @@ public class DKIMVerifier {
         }
     }
 
+    private static void drain(InputStream in) throws IOException {
+        byte[] buffer = new byte[2048];
+        while (in.read(buffer) > 0) {
+            // discarded
+        }
+    }
+
     public BodyHasher newBodyHasher(Headers messageHeaders) throws FailException {
+        messageLookups.set(new KeyLookups(options.getKeyLookupBudget()));
+        try {
+            return prepareBodyHasher(messageHeaders);
+        } finally {
+            messageLookups.remove();
+        }
+    }
+
+    private BodyHasher prepareBodyHasher(Headers messageHeaders) {
         List<String> fields = messageHeaders.getFields("DKIM-Signature");
         if (fields == null || fields.isEmpty()) {
             return null;
@@ -280,6 +340,8 @@ public class DKIMVerifier {
         // the inputstream only once.
         // One job per field, even for byte-identical fields: each one gets its own result.
         List<CompoundBodyHasher.Job> jobs = new ArrayList<>();
+        // the signatures that hash the same octets share a hasher
+        Map<List<Object>, BodyHasherImpl> bodyHashers = new HashMap<>();
         int processedSignatures = 0;
         // the fields past the cap all get this one exception: its message and stack are the same for each
         PermFailException tooManySignatures = null;
@@ -305,7 +367,7 @@ public class DKIMVerifier {
                     try {
                         signatureRecord = newSignatureRecord(v);
                     } catch (IllegalStateException e) {
-                        throw new PermFailException("Invalid signature record: " + e.getMessage(), signatureRecord, e);
+                        throw new RefusedSignatureException("Invalid signature record: " + e.getMessage(), signatureRecord, e);
                     }
 
                     // Specification say we MAY refuse to verify the signature.
@@ -326,7 +388,7 @@ public class DKIMVerifier {
                             } else {
                                 diffText = (diff.toMillis() / 1000) + " second(s)";
                             }
-                            throw new PermFailException("Signature date is more than "
+                            throw new RefusedSignatureException("Signature date is more than "
                                     + diffText + " in the future.", signatureRecord);
                         }
                     }
@@ -340,7 +402,7 @@ public class DKIMVerifier {
                         CharSequence headerCanonicalisation = signatureRecord.getHeaderCanonicalisationMethod();
                         if (!SignatureRecord.SIMPLE.equals(headerCanonicalisation)
                                 && !SignatureRecord.RELAXED.equals(headerCanonicalisation)) {
-                            throw new PermFailException("Unsupported canonicalization algorythm: "
+                            throw new RefusedSignatureException("Unsupported canonicalization algorythm: "
                                     + headerCanonicalisation, signatureRecord);
                         }
                         decoded = signatureRecord.getSignature();
@@ -348,19 +410,19 @@ public class DKIMVerifier {
                         // checks the hash, the body canonicalization and l=
                         bhj = newBodyHasher(signatureRecord);
                     } catch (IllegalArgumentException | IllegalStateException e) {
-                        throw new PermFailException("Invalid signature record: " + e.getMessage(), signatureRecord, e);
+                        throw new RefusedSignatureException("Invalid signature record: " + e.getMessage(), signatureRecord, e);
                     }
 
                     // RFC 8301 section 3.1: rsa-sha1 MUST NOT be used for verifying.
                     if (!options.isRsaSha1Allowed()
                             && SignatureRecordImpl.checkAlgorithm(signatureRecord) == HashMethod.SHA1) {
-                        throw new PermFailException("rsa-sha1 is not accepted (RFC 8301)", signatureRecord);
+                        throw new RefusedSignatureException("rsa-sha1 is not accepted (RFC 8301)", signatureRecord);
                     }
 
                     String unsignedInstance = unsignedSingleInstanceField(messageHeaders, signatureRecord);
                     if (unsignedInstance != null) {
                         if (options.getUnsignedDuplicateFieldPolicy() == UnsignedDuplicateFieldPolicy.REJECT) {
-                            throw new PermFailException(unsignedInstance, signatureRecord);
+                            throw new RefusedSignatureException(unsignedInstance, signatureRecord);
                         } else if (options.getUnsignedDuplicateFieldPolicy() == UnsignedDuplicateFieldPolicy.FLAG) {
                             job.setWarning(unsignedInstance);
                         }
@@ -374,17 +436,24 @@ public class DKIMVerifier {
                         signatureVerify(withoutSignature(messageHeaders, signatureIndex), signatureRecord, decoded,
                                 publicKeyRecord, signedHeadersList, signatureField.substring(0, pos));
                     } catch (IllegalArgumentException e) {
-                        throw new PermFailException("Invalid signature record: " + e.getMessage(), signatureRecord, e);
+                        throw new RefusedSignatureException("Invalid signature record: " + e.getMessage(), signatureRecord, e);
                     }
 
                     // we track all canonicalizations+limit+bodyHash we
                     // see so to be able to check all of them in a single
                     // stream run.
+                    // a subclass may do more than hashing these octets: it is left alone
+                    if (bhj.getClass() == BodyHasherImpl.class) {
+                        BodyHasherImpl same = bodyHashers.putIfAbsent(bhj.getHashedOctets(), bhj);
+                        if (same != null) {
+                            bhj.hashLike(same);
+                        }
+                    }
                     job.setBodyHasher(bhj);
 
                 } else {
-                    throw new PermFailException(
-                            "unexpected bad signature field");
+                    throw new RefusedSignatureException(
+                            "unexpected bad signature field", null);
                 }
             } catch (TempFailException | PermFailException e) {
                 job.setFailure(e);
@@ -630,7 +699,11 @@ public class DKIMVerifier {
      */
     private FailException prepareException(List<FailException> signatureExceptions) {
         if (signatureExceptions.size() == 1) {
-            return signatureExceptions.get(0);
+            FailException failure = signatureExceptions.get(0);
+            if (failure instanceof RefusedSignatureException) {
+                ((RefusedSignatureException) failure).fillInOwnStackTrace();
+            }
+            return failure;
         } else {
             return new CompositeFailException(signatureExceptions, "found " + signatureExceptions.size()
                     + " invalid signatures");

@@ -20,11 +20,13 @@
 package org.apache.james.jdkim;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
+import org.apache.james.jdkim.impl.CompoundBodyHasher;
 import org.apache.james.jdkim.impl.Message;
 import java.util.Base64;
 import java.security.Signature;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -34,16 +36,19 @@ import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
 import java.security.spec.RSAPublicKeySpec;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntFunction;
 
 import org.apache.james.jdkim.api.PublicKeyRecord;
 import org.apache.james.jdkim.api.PublicKeyRecordRetriever;
 import org.apache.james.jdkim.api.Result;
 import org.apache.james.jdkim.api.SignatureRecord;
 import org.apache.james.jdkim.api.VerifierOptions;
+import org.apache.james.jdkim.exceptions.CompositeFailException;
 import org.apache.james.jdkim.exceptions.FailException;
 import org.apache.james.jdkim.exceptions.PermFailException;
 import org.apache.james.jdkim.exceptions.TempFailException;
@@ -464,5 +469,127 @@ public class DKIMVerifierTest {
         assertThatThrownBy(() -> verifier.verify(new ByteArrayInputStream(mail.getBytes(StandardCharsets.US_ASCII))))
                 .isInstanceOf(TempFailException.class);
         assertThat(verifier.getResults()).extracting(Result::getResultType).containsExactly(Result.Type.TEMPERROR);
+    }
+
+    private static final String REFUSED_SIGNATURE = "DKIM-Signature: v=1; a=rsa-sha512; d=example.com; s=s; h=from; bh=AAAA; b=AAAA\r\n";
+
+    @Test
+    public void refusedSignaturesShouldHaveNoStackTraceButTheThrownException() {
+        String from = "From: joe@example.com\r\n\r\nbody\r\n";
+        DKIMVerifier verifier = new DKIMVerifier(new MockPublicKeyRecordRetriever());
+
+        CompositeFailException several = catchThrowableOfType(() -> verifier.verify(new ByteArrayInputStream(
+                (REFUSED_SIGNATURE + REFUSED_SIGNATURE + from).getBytes(StandardCharsets.US_ASCII))), CompositeFailException.class);
+        PermFailException single = catchThrowableOfType(() -> verifier.verify(new ByteArrayInputStream(
+                (REFUSED_SIGNATURE + from).getBytes(StandardCharsets.US_ASCII))), PermFailException.class);
+
+        assertThat(several.getStackTrace()).isNotEmpty();
+        assertThat(several.getExceptions()).hasSize(2).allSatisfy(e -> {
+            assertThat(e).isInstanceOf(PermFailException.class).hasMessageContaining("Unsupported signature algorithm");
+            assertThat(e.getStackTrace()).isEmpty();
+            assertThat(e.getCause()).isInstanceOf(IllegalStateException.class);
+            assertThat(e.getCause().getStackTrace()).isEmpty();
+        });
+        assertThat(single).hasMessageContaining("Unsupported signature algorithm");
+        assertThat(single.getStackTrace()).isNotEmpty();
+    }
+
+    private static String signatures(int count, IntFunction<String> selector) {
+        StringBuilder mail = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            mail.append("DKIM-Signature: v=1; a=rsa-sha256; d=example.com; s=").append(selector.apply(i))
+                    .append("; h=from; bh=AAAA; b=AAAA; t=").append(i + 1).append("\r\n");
+        }
+        return mail.append("From: joe@example.com\r\n\r\nbody\r\n").toString();
+    }
+
+    @Test
+    public void signaturesSharingAKeyShouldCostOneLookup() {
+        for (FailException failure : new FailException[] {new TempFailException("SERVFAIL"), new PermFailException("no key"), null}) {
+            AtomicInteger calls = new AtomicInteger();
+            DKIMVerifier verifier = new DKIMVerifier((method, selector, token) -> {
+                calls.incrementAndGet();
+                if (failure instanceof TempFailException) {
+                    throw (TempFailException) failure;
+                } else if (failure != null) {
+                    throw (PermFailException) failure;
+                }
+                return Collections.emptyList();
+            });
+
+            assertThatThrownBy(() -> verifier.verify(new ByteArrayInputStream(
+                    signatures(32, i -> "s").getBytes(StandardCharsets.US_ASCII)))).isInstanceOf(FailException.class);
+
+            assertThat(calls.get()).isEqualTo(1);
+            assertThat(verifier.getResults()).hasSize(32).allMatch(r -> r.getResultType()
+                    == (failure instanceof TempFailException ? Result.Type.TEMPERROR : Result.Type.PERMERROR));
+            // each result is about its own signature
+            assertThat(verifier.getResults()).extracting(r -> r.getRecord().getSignatureTimestamp()).doesNotHaveDuplicates();
+        }
+    }
+
+    @Test
+    public void noKeyShouldBeLookedUpOnceTheBudgetIsSpent() {
+        AtomicInteger calls = new AtomicInteger();
+        DKIMVerifier verifier = new DKIMVerifier(new VerifierOptions.Builder()
+                .withKeyLookupBudget(Duration.ofMillis(50))
+                .withPublicKeyRecordRetriever((method, selector, token) -> {
+                    calls.incrementAndGet();
+                    try {
+                        Thread.sleep(30);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    throw new PermFailException("no key");
+                }).build());
+
+        assertThatThrownBy(() -> verifier.verify(new ByteArrayInputStream(
+                signatures(10, i -> "s" + i).getBytes(StandardCharsets.US_ASCII)))).isInstanceOf(FailException.class);
+
+        assertThat(calls.get()).isBetween(1, 2);
+        assertThat(verifier.getResults()).hasSize(10);
+        assertThat(verifier.getResults().subList(2, 10)).allMatch(r -> r.getResultType() == Result.Type.TEMPERROR);
+    }
+
+    @Test
+    public void signaturesHashingTheSameOctetsShouldShareTheirHasher() throws Exception {
+        String mail = "From: joe@messiah.edu\r\n\r\nsigned  body\r\nappended\r\n";
+        StringBuilder signed = new StringBuilder();
+        for (String tags : new String[] {"c=simple/simple", "c=relaxed/simple", "c=simple/relaxed", "c=relaxed/relaxed", "c=simple/simple; l=14", "c=simple/simple; l=014"}) {
+            String template = "v=1; a=rsa-sha256; d=messiah.edu; h=from; s=selector2; " + tags + ";";
+            String body = tags.contains("l=") ? mail.replace("appended\r\n", "") : mail;
+            String field = new DKIMSigner(template, TestKeys.privateKey)
+                    .sign(new ByteArrayInputStream(body.getBytes(StandardCharsets.US_ASCII)));
+            signed.append(field).append("\r\n").append(field).append("\r\n");
+        }
+        DKIMVerifier verifier = new DKIMVerifier(new MockPublicKeyRecordRetriever(
+                "v=DKIM1; k=rsa; p=" + Base64.getEncoder().encodeToString(TestKeys.publicKey.getEncoded()), "selector2", "messiah.edu"));
+
+        CompoundBodyHasher hasher = (CompoundBodyHasher) verifier.newBodyHasher(
+                new Message(new ByteArrayInputStream((signed + mail).getBytes(StandardCharsets.US_ASCII))));
+        assertThat(hasher.getJobs()).hasSize(12);
+        assertThat(hasher.getJobs().stream().map(job -> job.getBodyHasher().getOutputStream()).distinct()).hasSize(3);
+
+        assertThat(verifier.verify(new ByteArrayInputStream((signed + mail).getBytes(StandardCharsets.US_ASCII)))).hasSize(12);
+        assertThat(verifier.getResults().stream().filter(result -> result.getWarning() != null)).hasSize(4);
+
+        String altered = mail.replace("signed  body", "signed body");
+        assertThat(verifier.verify(new ByteArrayInputStream((signed + altered).getBytes(StandardCharsets.US_ASCII)))).hasSize(4);
+    }
+
+    @Test
+    public void overriddenKeyLookupShouldBeUsed() {
+        AtomicInteger calls = new AtomicInteger();
+        DKIMVerifier verifier = new DKIMVerifier(new MockPublicKeyRecordRetriever()) {
+            @Override
+            public PublicKeyRecord publicRecordLookup(SignatureRecord sign) throws PermFailException {
+                calls.incrementAndGet();
+                throw new PermFailException("refused domain", sign);
+            }
+        };
+
+        assertThatThrownBy(() -> verifier.verify(new ByteArrayInputStream(
+                signatures(2, i -> "s").getBytes(StandardCharsets.US_ASCII)))).isInstanceOf(FailException.class);
+        assertThat(calls.get()).isEqualTo(2);
     }
 }

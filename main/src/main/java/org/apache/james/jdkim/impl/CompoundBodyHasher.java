@@ -20,8 +20,11 @@
 package org.apache.james.jdkim.impl;
 
 import java.io.OutputStream;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 
 import org.apache.james.jdkim.api.BodyHasher;
 import org.apache.james.jdkim.canon.CompoundOutputStream;
@@ -88,9 +91,11 @@ public class CompoundBodyHasher implements BodyHasher {
 
     public CompoundBodyHasher(List<Job> jobs) {
         this.jobs = jobs;
+        // the hashers that hash the same octets share their output stream: it gets the body once
+        Set<OutputStream> distinct = Collections.newSetFromMap(new IdentityHashMap<>());
         List<OutputStream> outputStreams = new LinkedList<>();
         for (Job job : jobs) {
-            if (job.getBodyHasher() != null) {
+            if (job.getBodyHasher() != null && distinct.add(job.getBodyHasher().getOutputStream())) {
                 outputStreams.add(job.getBodyHasher().getOutputStream());
             }
         }

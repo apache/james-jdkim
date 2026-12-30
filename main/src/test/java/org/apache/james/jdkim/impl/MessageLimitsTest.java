@@ -23,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
 
 import org.apache.james.jdkim.DKIMSigner;
@@ -164,5 +166,70 @@ public class MessageLimitsTest {
         assertThatThrownBy(() -> new Message(stream(longTo(100000))))
                 .isInstanceOf(MimeException.class)
                 .hasMessageContaining("limit");
+    }
+
+    /**
+     * Repeats a line forever, and counts the octets read.
+     */
+    private static class EndlessLines extends InputStream {
+        private final byte[] line;
+        private long read;
+
+        private EndlessLines(String line) {
+            this.line = line.getBytes(StandardCharsets.US_ASCII);
+        }
+
+        @Override
+        public int read() {
+            return line[(int) (read++ % line.length)];
+        }
+    }
+
+    @Test(timeout = 10_000)
+    public void headerLinesThatAreNotFieldsShouldCountInTheHeaderLimit() {
+        for (String line : new String[] {"no colon here\r\n", "(c) name: v\r\n"}) {
+            EndlessLines endless = new EndlessLines(line);
+
+            assertThatThrownBy(() -> new Message(endless))
+                    .as(line)
+                    .isInstanceOf(MimeException.class)
+                    .hasMessageContaining("limit");
+            assertThat(endless.read).isLessThan(1_200_000);
+        }
+    }
+
+    @Test(timeout = 10_000)
+    public void bodyShouldBeReadOnlyAsItIsConsumed() throws Exception {
+        EndlessLines body = new EndlessLines("body line\r\n");
+        byte[] header = "From: a@example.com\r\n\r\n".getBytes(StandardCharsets.US_ASCII);
+
+        Message message = new Message(new SequenceInputStream(new ByteArrayInputStream(header), body));
+
+        assertThat(message.getFields()).containsExactly("From: a@example.com");
+        assertThat(body.read).isLessThan(20_000);
+        byte[] start = new byte[11];
+        assertThat(message.getBodyInputStream().readNBytes(start, 0, start.length)).isEqualTo(start.length);
+        assertThat(new String(start, StandardCharsets.US_ASCII)).isEqualTo("body line\r\n");
+        assertThat(body.read).isLessThan(20_000);
+    }
+
+    @Test
+    public void moreThan16384HeaderFieldsShouldBeRejected() {
+        StringBuilder sb = new StringBuilder("From: a@example.com\r\n");
+        for (int i = 0; i < 16384; i++) {
+            sb.append("X: y\r\n");
+        }
+
+        assertThatThrownBy(() -> new Message(stream(sb.append("\r\nbody\r\n"))))
+                .isInstanceOf(MimeException.class)
+                .hasMessageContaining("limit");
+    }
+
+    @Test
+    public void bodyShouldNotBeReadTwice() throws Exception {
+        Message message = new Message(stream(new StringBuilder("From: a@example.com\r\n\r\nbody\r\n")));
+        message.getBodyInputStream();
+
+        assertThatThrownBy(message::getBodyInputStream).isInstanceOf(IllegalStateException.class);
     }
 }
