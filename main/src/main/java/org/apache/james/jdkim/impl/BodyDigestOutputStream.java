@@ -157,9 +157,7 @@ class BodyDigestOutputStream extends OutputStream {
                 byte c = b[i];
                 boolean spaces = false;
                 if (relaxed && isWsp(c)) {
-                    do {
-                        i++;
-                    } while (i < end && isWsp(b[i]));
+                    i = skipWsp(b, i + 1, end);
                     if (i == end) {
                         pendingSpaces = true;
                         break;
@@ -186,6 +184,8 @@ class BodyDigestOutputStream extends OutputStream {
             byte c = b[i++];
             if (relaxed && isWsp(c)) {
                 pendingSpaces = true;
+                // a line of WSP only, or the indentation of a line
+                i = skipWsp(b, i, end);
             } else if (c == '\r' && i == end) {
                 afterCR = true;
                 if (convertLineEnds) {
@@ -228,6 +228,26 @@ class BodyDigestOutputStream extends OutputStream {
     private static long equal(long word, long other) {
         long difference = word ^ other;
         return ~((difference & ~HIGH_BITS) + ~HIGH_BITS | difference) & HIGH_BITS;
+    }
+
+    /**
+     * @return the position of the first octet from i on that is not WSP, or end
+     */
+    private static int skipWsp(byte[] b, int i, int end) {
+        if (i == end || !isWsp(b[i])) {
+            return i;
+        }
+        while (end - i >= Long.BYTES) {
+            long word = (long) WORD.get(b, i);
+            if ((equal(word, SPACES) | equal(word, TABS)) != HIGH_BITS) {
+                break;
+            }
+            i += Long.BYTES;
+        }
+        while (i < end && isWsp(b[i])) {
+            i++;
+        }
+        return i;
     }
 
     private static boolean isWsp(byte b) {
