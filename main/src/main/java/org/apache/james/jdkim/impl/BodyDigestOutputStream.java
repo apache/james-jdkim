@@ -39,6 +39,7 @@ class BodyDigestOutputStream extends OutputStream {
     // The octets from this one on are canonical as they are, wherever they are. Those below are WSP (relaxed only),
     // CR and LF, along with control characters, which are ordinary content too.
     private final int firstOrdinary;
+    private boolean convertLineEnds;
 
     // canonical octets the digest did not get yet
     private final byte[] block = new byte[BLOCK_SIZE];
@@ -51,7 +52,8 @@ class BodyDigestOutputStream extends OutputStream {
     private boolean pendingSpaces;
     // CRLFs read but not written yet: only the trailing ones are dropped
     private long pendingLineEnds;
-    // the last octet written was a CR: the next one tells whether it ends the line
+    // The last octet written was a CR. Without conversion, the next octet tells whether it ends the line. With it,
+    // the line end is counted already, and a LF is part of it.
     private boolean afterCR;
     // the digest got octets, or would have without the l= limit
     private boolean digested;
@@ -65,6 +67,32 @@ class BodyDigestOutputStream extends OutputStream {
         this.relaxed = relaxed;
         this.firstOrdinary = relaxed ? ' ' + 1 : '\r' + 1;
         this.allowed = limit == -1 ? Long.MAX_VALUE : limit;
+    }
+
+    /**
+     * Until {@link #stopConvertingLineEnds()}, a lone CR and a lone LF end a line, as
+     * {@link CrlfConvertingInputStream} has it. Otherwise they are ordinary content.
+     *
+     * @param ignoreLF true if the next octet, when it is a LF, belongs to a line end written already
+     * @return false if this is not possible, as the last octet written is a CR
+     */
+    boolean convertLineEnds(boolean ignoreLF) {
+        if (afterCR) {
+            return false;
+        }
+        convertLineEnds = true;
+        afterCR = ignoreLF;
+        return true;
+    }
+
+    /**
+     * @return true if the last octet written was a CR: a LF right after it belongs to the same line end
+     */
+    boolean stopConvertingLineEnds() {
+        boolean ignoreLF = afterCR;
+        convertLineEnds = false;
+        afterCR = false;
+        return ignoreLF;
     }
 
     @Override
@@ -82,7 +110,11 @@ class BodyDigestOutputStream extends OutputStream {
         int end = off + len;
         if (afterCR) {
             afterCR = false;
-            if (b[i] == '\n') {
+            if (convertLineEnds) {
+                if (b[i] == '\n') {
+                    i++;
+                }
+            } else if (b[i] == '\n') {
                 endLine();
                 i++;
             } else {
@@ -131,8 +163,13 @@ class BodyDigestOutputStream extends OutputStream {
                 pendingSpaces = true;
             } else if (c == '\r' && i == end) {
                 afterCR = true;
+                if (convertLineEnds) {
+                    endLine();
+                }
             } else if (c == '\r' && b[i] == '\n') {
                 i++;
+                endLine();
+            } else if (convertLineEnds && (c == '\r' || c == '\n')) {
                 endLine();
             } else {
                 count = n;

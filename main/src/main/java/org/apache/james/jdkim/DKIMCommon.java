@@ -23,6 +23,7 @@ import org.apache.james.jdkim.api.HashMethod;
 import org.apache.james.jdkim.api.Headers;
 import org.apache.james.jdkim.api.SignatureRecord;
 import org.apache.james.jdkim.exceptions.PermFailException;
+import org.apache.james.jdkim.impl.BodyInputStream;
 import org.apache.james.jdkim.tagvalue.SignatureRecordImpl;
 import org.apache.james.jdkim.api.SigningAlgorithm;
 
@@ -216,10 +217,14 @@ public abstract class DKIMCommon {
 
     public static void streamCopy(InputStream bodyIs, OutputStream out)
             throws IOException {
-        byte[] buffer = new byte[2048];
-        int read;
-        while ((read = bodyIs.read(buffer)) > 0) {
-            out.write(buffer, 0, read);
+        if (bodyIs instanceof BodyInputStream) {
+            bodyIs.transferTo(out);
+        } else {
+            byte[] buffer = new byte[2048];
+            int read;
+            while ((read = bodyIs.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
         }
         bodyIs.close();
         out.close();

@@ -20,8 +20,10 @@ package org.apache.james.jdkim.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -82,6 +84,17 @@ public class BodyDigestOutputStreamTest {
         return body.toByteArray();
     }
 
+    private static InputStream chopped(byte[] data, Random random) {
+        return new ByteArrayInputStream(data) {
+            private final int max = 1 + random.nextInt(30);
+
+            @Override
+            public synchronized int read(byte[] b, int off, int len) {
+                return super.read(b, off, Math.min(len, 1 + random.nextInt(max)));
+            }
+        };
+    }
+
     private static void write(byte[] data, OutputStream out, Random random) throws IOException {
         int max = 1 + random.nextInt(30);
         int i = 0;
@@ -100,7 +113,7 @@ public class BodyDigestOutputStreamTest {
         }
     }
 
-    private static void assertSameAsCanonicalizers(byte[] body, Random random) throws IOException {
+    private static void assertSameAsCanonicalizers(byte[] body, Random random, boolean convertLineEnds) throws IOException {
         boolean relaxed = random.nextBoolean();
         int limit = random.nextInt(3) == 0 ? random.nextInt(body.length + 3) : -1;
 
@@ -108,8 +121,21 @@ public class BodyDigestOutputStreamTest {
         LimitedOutputStream limited = new LimitedOutputStream(expected, limit == -1 ? Integer.MAX_VALUE : limit);
         OutputStream canonicalizer = relaxed ? new RelaxedBodyCanonicalizer(limited) : new SimpleBodyCanonicalizer(limited);
         BodyDigestOutputStream actual = new BodyDigestOutputStream(new Recorder(), relaxed, limit);
-        canonicalizer.write(body);
-        write(body, actual, random);
+        if (convertLineEnds) {
+            new CrlfConvertingInputStream(new ByteArrayInputStream(body)).transferTo(canonicalizer);
+            CrlfConvertingInputStream in = new CrlfConvertingInputStream(chopped(body, random));
+            // what is read before the transfer may end between a CR and its LF
+            byte[] ahead = new byte[random.nextInt(6)];
+            write(Arrays.copyOf(ahead, Math.max(0, in.read(ahead))), actual, random);
+            in.transferTo(actual);
+            // what is written after the transfer is not converted
+            byte[] footer = randomBody(random, random.nextInt(4));
+            canonicalizer.write(footer);
+            write(footer, actual, random);
+        } else {
+            canonicalizer.write(body);
+            write(body, actual, random);
+        }
         canonicalizer.close();
         actual.close();
 
@@ -123,7 +149,7 @@ public class BodyDigestOutputStreamTest {
     public void shouldDigestTheOctetsOfTheCanonicalizers() throws IOException {
         Random random = new Random(6376);
         for (int run = 0; run < 100000; run++) {
-            assertSameAsCanonicalizers(randomBody(random, random.nextInt(40)), random);
+            assertSameAsCanonicalizers(randomBody(random, random.nextInt(40)), random, false);
         }
     }
 
@@ -131,7 +157,15 @@ public class BodyDigestOutputStreamTest {
     public void shouldDigestTheOctetsOfTheCanonicalizersOverSeveralBlocks() throws IOException {
         Random random = new Random(4871);
         for (int run = 0; run < 1000; run++) {
-            assertSameAsCanonicalizers(randomBody(random, 10000), random);
+            assertSameAsCanonicalizers(randomBody(random, 10000), random, run % 2 == 0);
+        }
+    }
+
+    @Test
+    public void shouldConvertTheLineEndsOfAMessageBody() throws IOException {
+        Random random = new Random(5322);
+        for (int run = 0; run < 100000; run++) {
+            assertSameAsCanonicalizers(randomBody(random, random.nextInt(40)), random, true);
         }
     }
 

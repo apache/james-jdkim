@@ -21,6 +21,7 @@ package org.apache.james.jdkim.impl;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
  * Converts a lone CR and a lone LF to CRLF, as mime4j's EOLConvertingInputStream with CONVERT_BOTH does, but
@@ -102,6 +103,33 @@ class CrlfConvertingInputStream extends InputStream {
             }
         }
         return o == off ? -1 : o - off;
+    }
+
+    /**
+     * Same as reading this stream to its end, but {@link BodyDigestOutputStream} gets the octets of the source and
+     * converts the line ends itself, in its only pass over them.
+     */
+    @Override
+    public long transferTo(OutputStream out) throws IOException {
+        long count = 0;
+        if (pendingLF) {
+            pendingLF = false;
+            out.write('\n');
+            count++;
+        }
+        if (!(out instanceof BodyDigestOutputStream) || !((BodyDigestOutputStream) out).convertLineEnds(afterCR)) {
+            return count + super.transferTo(out);
+        }
+        try {
+            while (position < limit || fill()) {
+                out.write(buffer, position, limit - position);
+                count += limit - position;
+                position = limit;
+            }
+        } finally {
+            afterCR = ((BodyDigestOutputStream) out).stopConvertingLineEnds();
+        }
+        return count;
     }
 
     /**

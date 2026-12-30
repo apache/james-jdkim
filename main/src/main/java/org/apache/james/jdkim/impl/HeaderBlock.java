@@ -97,37 +97,4 @@ class HeaderBlock {
     InputStream body() {
         return body;
     }
-
-    /**
-     * The octets read past the header block, then the rest of the message.
-     */
-    private static class BodyInputStream extends InputStream {
-        private final byte[] ahead;
-        private int position;
-        private final int limit;
-        private final InputStream in;
-
-        private BodyInputStream(byte[] ahead, int position, int limit, InputStream in) {
-            this.ahead = ahead;
-            this.position = position;
-            this.limit = limit;
-            this.in = in;
-        }
-
-        @Override
-        public int read() throws IOException {
-            return position < limit ? ahead[position++] & 0xFF : in.read();
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws IOException {
-            if (position == limit || len == 0) {
-                return in.read(b, off, len);
-            }
-            int count = Math.min(len, limit - position);
-            System.arraycopy(ahead, position, b, off, count);
-            position += count;
-            return count;
-        }
-    }
 }
