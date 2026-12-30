@@ -27,21 +27,13 @@ import java.util.List;
 
 import org.apache.james.jdkim.api.BodyHasher;
 import org.apache.james.jdkim.api.SignatureRecord;
-import org.apache.james.jdkim.canon.DebugOutputStream;
-import org.apache.james.jdkim.canon.DigestOutputStream;
-import org.apache.james.jdkim.canon.LimitedOutputStream;
-import org.apache.james.jdkim.canon.RelaxedBodyCanonicalizer;
-import org.apache.james.jdkim.canon.SimpleBodyCanonicalizer;
 import org.apache.james.jdkim.exceptions.PermFailException;
 import org.apache.james.jdkim.tagvalue.SignatureRecordImpl;
 
 public class BodyHasherImpl implements BodyHasher {
 
-    private static final boolean DEEP_DEBUG = false;
-    private SignatureRecord sign;
-    private DigestOutputStream digesterOS;
-    private OutputStream out;
-    private LimitedOutputStream limited;
+    private final SignatureRecord sign;
+    private final BodyDigestOutputStream out;
     // what the digest depends on, besides the body
     private final List<Object> hashedOctets;
     // the hasher whose streams this one uses, itself unless hashLike was called
@@ -76,31 +68,9 @@ public class BodyHasherImpl implements BodyHasher {
                             + sign.getBodyCanonicalisationMethod(), sign);
         }
 
-        DigestOutputStream dout = new DigestOutputStream(md);
-
-        OutputStream out = dout;
-        if (DEEP_DEBUG)
-            out = new DebugOutputStream(out);
-        out = prepareCanonicalizerOutputStream(limit, relaxedBody, out);
-
         this.hashedOctets = Arrays.asList(md.getAlgorithm(), relaxedBody, limit);
         this.sign = sign;
-        this.digesterOS = dout;
-        this.out = out;
-    }
-
-    private OutputStream prepareCanonicalizerOutputStream(int limit,
-            boolean relaxedBody, OutputStream dout) {
-        OutputStream out = dout;
-        if (limit != -1) {
-            limited = new LimitedOutputStream(out, limit);
-            out = limited;
-        }
-        if (relaxedBody)
-            out = new RelaxedBodyCanonicalizer(out);
-        else
-            out = new SimpleBodyCanonicalizer(out);
-        return out;
+        this.out = new BodyDigestOutputStream(md, relaxedBody, limit);
     }
 
     /**
@@ -143,7 +113,7 @@ public class BodyHasherImpl implements BodyHasher {
      * @return a number of octets, 0 when the signature has no l= tag
      */
     public long getUnsignedBodyOctets() {
-        return hasher.limited == null ? 0 : hasher.limited.getDroppedBytes();
+        return hasher.out.getDroppedOctets();
     }
 
     /**
@@ -151,7 +121,7 @@ public class BodyHasherImpl implements BodyHasher {
      */
     public byte[] getDigest() {
         if (hasher.digest == null) {
-            hasher.digest = hasher.digesterOS.getDigest();
+            hasher.digest = hasher.out.getDigest();
         }
         return hasher.digest.clone();
     }
