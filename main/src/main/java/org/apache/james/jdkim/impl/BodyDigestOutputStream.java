@@ -19,6 +19,9 @@
 package org.apache.james.jdkim.impl;
 
 import java.io.OutputStream;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.security.MessageDigest;
 import java.util.Objects;
 
@@ -30,15 +33,26 @@ import java.util.Objects;
 class BodyDigestOutputStream extends OutputStream {
 
     static final int BLOCK_SIZE = 4096;
-    // what one step of write may append: a SP and an octet, or a CRLF
-    private static final int STEP = 2;
+    // what one step of write may append: a word up to its first line end or WSP, then a SP and an octet, or a CRLF
+    private static final int STEP = Long.BYTES + 4;
     private static final int LAST_STEP = BLOCK_SIZE - STEP;
+
+    private static final VarHandle WORD = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+    private static final long ONES = 0x0101010101010101L;
+    private static final long HIGH_BITS = 0x8080808080808080L;
+    private static final long SPACES = ' ' * ONES;
+    private static final long TABS = '\t' * ONES;
+    private static final long CRS = '\r' * ONES;
+    private static final long LFS = '\n' * ONES;
+    // added to an octet without its high bit, sets that bit if the octet is above SP
+    private static final long ABOVE_SPACE = (0x7F - ' ') * ONES;
 
     private final MessageDigest digest;
     private final boolean relaxed;
     // The octets from this one on are canonical as they are, wherever they are. Those below are WSP (relaxed only),
     // CR and LF, along with control characters, which are ordinary content too.
     private final int firstOrdinary;
+    private final long firstOrdinaries;
     private boolean convertLineEnds;
 
     // canonical octets the digest did not get yet
@@ -66,6 +80,7 @@ class BodyDigestOutputStream extends OutputStream {
         this.digest = digest;
         this.relaxed = relaxed;
         this.firstOrdinary = relaxed ? ' ' + 1 : '\r' + 1;
+        this.firstOrdinaries = firstOrdinary * ONES;
         this.allowed = limit == -1 ? Long.MAX_VALUE : limit;
     }
 
@@ -129,6 +144,16 @@ class BodyDigestOutputStream extends OutputStream {
                 n = 0;
             }
             if (!pendingSpaces && pendingLineEnds == 0) {
+                if (end - i >= Long.BYTES) {
+                    long word = (long) WORD.get(b, i);
+                    WORD.set(block, n, word);
+                    int canonical = canonicalOctets(word);
+                    i += canonical;
+                    n += canonical;
+                    if (canonical == Long.BYTES) {
+                        continue;
+                    }
+                }
                 byte c = b[i];
                 boolean spaces = false;
                 if (relaxed && isWsp(c)) {
@@ -178,6 +203,31 @@ class BodyDigestOutputStream extends OutputStream {
             }
         }
         count = n;
+    }
+
+    /**
+     * @return how many of the first octets of the word are canonical as they are, whatever follows the word: those
+     *         before the first line end or, for relaxed, before the first WSP but a SP that an octet above SP follows
+     */
+    private int canonicalOctets(long word) {
+        // the high bit of an octet is set if it is below firstOrdinary; a borrow may set some above the first one
+        if (((word - firstOrdinaries) & ~word & HIGH_BITS) == 0) {
+            return Long.BYTES;
+        }
+        long stop = equal(word, CRS) | equal(word, LFS);
+        if (relaxed) {
+            long ordinary = ((word & ~HIGH_BITS) + ABOVE_SPACE | word) & HIGH_BITS;
+            stop |= equal(word, TABS) | equal(word, SPACES) & ~(ordinary >>> Byte.SIZE);
+        }
+        return Long.numberOfTrailingZeros(stop) >>> 3;
+    }
+
+    /**
+     * @return a word with the high bit of each octet that is the same in both words, and nothing else
+     */
+    private static long equal(long word, long other) {
+        long difference = word ^ other;
+        return ~((difference & ~HIGH_BITS) + ~HIGH_BITS | difference) & HIGH_BITS;
     }
 
     private static boolean isWsp(byte b) {
